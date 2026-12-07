@@ -42,7 +42,7 @@ Amounts are integers in minor units. Text rules use an `Amount paid:` line with 
 
 Intake and read errors return `code`, `message`, `request_id`, and an optional `field`. Limits return 413, unsupported media returns 415, invalid inputs or PDFs return 422, unknown or out-of-workspace records return 404, and conflicting replays return 409. Automated results describe paperwork checks. Payment settlement has not been verified.
 
-The [opt-in extraction path](AI-EVALUATION.md#m32-optional-extraction-fallback) can add `ambiguous_payment_context` or `extraction_fallback_failed` to the saved `checks`. Both findings produce `needs_review` and have no field or evidence of their own.
+The [current-payment guard](AI-EVALUATION.md#m34-current-payment-record-selection) can add `ambiguous_payment_context` to either upload path. When this finding is present, the payment fields are null, their evidence is empty, and the upload does not claim a payment reference. The opt-in extraction path can also add `extraction_fallback_failed`. Both findings produce `needs_review` and have no field or evidence of their own. Existing saved results and replays retain their original fields, findings, and evidence.
 
 ## M2.1 local review
 

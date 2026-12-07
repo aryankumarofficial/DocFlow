@@ -9,8 +9,17 @@ from httpx2 import Response
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 
-from docflow.application.submissions import MAX_RECEIPT_BYTES
-from docflow.main import create_app
+from docflow.application.submissions import (
+    MAX_RECEIPT_BYTES,
+    Intake,
+    ReceiptChecks,
+    ReceiptExtraction,
+    Registration,
+)
+from docflow.infrastructure.db.submissions import Postgres
+from docflow.infrastructure.extraction.pdf import EXTRACTOR_VERSION, extract_receipt
+from docflow.main import DEMO_PROVIDER_NAMESPACE, DEMO_WORKSPACE, create_app
+from tests.current_payment_fixtures import competing_row
 from tests.synthetic import MATCH, pdf_bytes
 
 FIELDS = {
@@ -306,3 +315,43 @@ def test_failure_after_writing_findings_rolls_back_whole_attempt(
         with pytest.raises(RuntimeError, match="synthetic transaction failure"):
             upload(client, key, pdf)
     assert upload(client, key, pdf).status_code == 201
+
+
+def test_saved_legacy_result_is_read_and_replayed_after_extractor_upgrade(
+    client: TestClient, database: URL
+) -> None:
+    key = str(uuid4())
+    fields = FIELDS | {"external_registration_id": f"LEGACY-{key}"}
+    pdf = competing_row(f"Payment reference: {key}")
+    engine = create_engine(database)
+    try:
+        old_intake = Intake(
+            Postgres(engine, DEMO_WORKSPACE).transaction,
+            ReceiptChecks(
+                lambda data: ReceiptExtraction(extract_receipt(data)),
+                EXTRACTOR_VERSION,
+                DEMO_PROVIDER_NAMESPACE,
+            ),
+        )
+        old, created = old_intake.submit(Registration(**fields), key, pdf)
+        assert created and old.outcome == "checks_passed"
+
+        saved = client.get(f"/v1/submissions/{old.id}")
+        assert saved.status_code == 200
+        assert saved.json()["result"] == "checks_passed"
+        assert saved.json()["fields"]["reference"] == key
+        assert saved.json()["evidence"]["reference"] == {
+            "page": 1,
+            "snippet": f"Payment reference: {key}",
+        }
+        replayed = upload(client, key, pdf, fields=fields)
+        assert replayed.status_code == 200
+        assert replayed.json() == saved.json()
+
+        fresh = upload(client, str(uuid4()), pdf, fields=fields)
+        assert fresh.status_code == 201
+        assert fresh.json()["result"] == "needs_review"
+        assert fresh.json()["checks"][-1]["code"] == "ambiguous_payment_context"
+        assert old_intake.read(old.id) == old
+    finally:
+        engine.dispose()

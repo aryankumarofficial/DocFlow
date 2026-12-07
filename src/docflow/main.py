@@ -12,12 +12,15 @@ from docflow.application.submissions import Intake, ReceiptChecks
 from docflow.infrastructure.db.reviews import PostgresReviews
 from docflow.infrastructure.db.settings import postgres_url
 from docflow.infrastructure.db.submissions import Postgres
+from docflow.infrastructure.extraction.current_payment import (
+    EXTRACTOR_VERSION,
+    extract_current_receipt,
+)
 from docflow.infrastructure.extraction.fallback import (
     FALLBACK_EXTRACTOR_VERSION,
     ExtractionProvider,
     ReceiptFallback,
 )
-from docflow.infrastructure.extraction.pdf import EXTRACTOR_VERSION, extract_receipt
 from docflow.web.reviewer_context import LocalReviewerContext
 from docflow.web.reviews import router_for as review_router_for
 from docflow.web.routes import request_error_handler, router_for
@@ -40,10 +43,9 @@ def create_app(
     )
     fallback = ReceiptFallback(fallback_provider) if fallback_provider is not None else None
     checks = ReceiptChecks(
-        extract_receipt,
+        fallback if fallback is not None else extract_current_receipt,
         FALLBACK_EXTRACTOR_VERSION if fallback is not None else EXTRACTOR_VERSION,
         provider_namespace=DEMO_PROVIDER_NAMESPACE,
-        extract_with_fallback=fallback,
     )
     intake = Intake(Postgres(engine, DEMO_WORKSPACE).transaction, checks)
 

@@ -28,17 +28,6 @@ def test_opt_in_routes_complete_unsafe_receipts_to_saved_review(
 ) -> None:
     provider = AsyncMock(spec=ExtractionProvider)
     pdf = pdf_bytes(*pages)
-    with TestClient(create_app(database)) as client:
-        off = upload(client, str(uuid4()), pdf)
-        assert off.status_code == 201
-        assert off.json()["result"] == "checks_passed"
-        assert off.json()["fields"] == {
-            "amount_minor": 49900,
-            "currency": "INR",
-            "reference": "0005678",
-            "paid_on": None,
-        }
-
     with TestClient(create_app(database, fallback_provider=provider)) as client:
         on = upload(client, str(uuid4()), pdf)
         assert on.status_code == 201
@@ -54,7 +43,7 @@ def test_opt_in_routes_complete_unsafe_receipts_to_saved_review(
         ]
         assert client.get(on.headers["location"]).json() == body
         assert (
-            "conflicting or historical payment details"
+            "could not identify a single current payment"
             in client.get(f"/submissions/{body['id']}").text
         )
     provider.extract.assert_not_awaited()
