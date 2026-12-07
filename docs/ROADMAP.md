@@ -7,7 +7,8 @@
   - [x] **M2.3** Local replacement uploads create linked pending attempts with the original fee snapshot. Verified with Postgres access, audit, replay, and concurrency checks and a browser test from request through replacement review.
 - [ ] **M3 — evidence-backed AI evaluation.** Optional hosted extraction fallback, bounded inputs and provider failures, evaluation report comparing baseline and fallback on held-out layouts. Enable fallback for the demo only if evidence supports it.
   - [x] **M3.1** Frozen synthetic receipt dataset split by layout family and an unchanged deterministic extraction [baseline](M3.1-BASELINE.md).
-  - [x] **M3.2** Off-by-default extraction fallback with a fake provider, evidence checks, and deterministic review routing for conflicts, historical context, and adapter failures. See [verification](STATUS.md).
+  - [x] **M3.2** Off-by-default extraction fallback with a fake provider, evidence checks, and deterministic review routing for conflicts, historical context, and adapter failures. See [fallback contract](AI-EVALUATION.md#m32-optional-extraction-fallback).
+  - [x] **M3.3** Frozen held-out [mock comparison](M3.3-COMPARISON.md) with guard and provider effects measured separately. Both baseline false passes persist.
 - [ ] **M4 — placement release.** Synthetic public demo; deployment and rollback documentation; verify cold-start path, accessibility, smoke cases and isolation; short demo recording and README screenshots.
 - [ ] **Later, only on demand.** Policy citations through RAG, one authenticated website integration, then a second document workflow to validate reusable configuration.
 
