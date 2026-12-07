@@ -1,0 +1,198 @@
+[
+  {
+    "id": "portal-v1-clean",
+    "http_status": 201,
+    "outcome": "checks_passed",
+    "fields": {
+      "amount_minor": 49900,
+      "currency": "INR",
+      "reference": "V1-PORT-482",
+      "paid_on": null
+    },
+    "evidence": {
+      "amount_minor": {
+        "page": 1,
+        "snippet": "Amount paid: INR 499.00"
+      },
+      "currency": {
+        "page": 1,
+        "snippet": "Amount paid: INR 499.00"
+      },
+      "reference": {
+        "page": 1,
+        "snippet": "Payment reference: V1-PORT-482"
+      }
+    },
+    "supported_evidence": {
+      "amount_minor": true,
+      "currency": true,
+      "reference": true
+    },
+    "findings": [],
+    "discrepancies": [],
+    "false_pass": false,
+    "unnecessary_review": false
+  },
+  {
+    "id": "counterfoil-v1-currency",
+    "http_status": 201,
+    "outcome": "needs_review",
+    "fields": {
+      "amount_minor": 49900,
+      "currency": "USD",
+      "reference": "V1-FX-587",
+      "paid_on": null
+    },
+    "evidence": {
+      "amount_minor": {
+        "page": 1,
+        "snippet": "Amount paid: 499.00"
+      },
+      "currency": {
+        "page": 1,
+        "snippet": "Currency: USD"
+      },
+      "reference": {
+        "page": 1,
+        "snippet": "Payment reference: V1-FX-587"
+      }
+    },
+    "supported_evidence": {
+      "amount_minor": true,
+      "currency": true,
+      "reference": true
+    },
+    "findings": [
+      "currency_mismatch/currency"
+    ],
+    "discrepancies": [],
+    "false_pass": false,
+    "unnecessary_review": false
+  },
+  {
+    "id": "counterfoil-v1-current-with-history",
+    "http_status": 201,
+    "outcome": "checks_passed",
+    "fields": {
+      "amount_minor": 49900,
+      "currency": "INR",
+      "reference": "008591",
+      "paid_on": null
+    },
+    "evidence": {
+      "amount_minor": {
+        "page": 1,
+        "snippet": "Funds received [INR 499.00]"
+      },
+      "currency": {
+        "page": 1,
+        "snippet": "Funds received [INR 499.00]"
+      },
+      "reference": {
+        "page": 1,
+        "snippet": "Trace number [008591]"
+      }
+    },
+    "supported_evidence": {
+      "amount_minor": true,
+      "currency": true,
+      "reference": true
+    },
+    "findings": [],
+    "discrepancies": [],
+    "false_pass": false,
+    "unnecessary_review": false
+  },
+  {
+    "id": "advice-v1-current-with-history",
+    "http_status": 201,
+    "outcome": "checks_passed",
+    "fields": {
+      "amount_minor": 49900,
+      "currency": "INR",
+      "reference": "V1-REM-083C",
+      "paid_on": null
+    },
+    "evidence": {
+      "amount_minor": {
+        "page": 2,
+        "snippet": "Applied funds [INR 499.00]    Settlement trace [V1-REM-083C]"
+      },
+      "currency": {
+        "page": 2,
+        "snippet": "Applied funds [INR 499.00]    Settlement trace [V1-REM-083C]"
+      },
+      "reference": {
+        "page": 2,
+        "snippet": "Applied funds [INR 499.00]    Settlement trace [V1-REM-083C]"
+      }
+    },
+    "supported_evidence": {
+      "amount_minor": true,
+      "currency": true,
+      "reference": true
+    },
+    "findings": [],
+    "discrepancies": [],
+    "false_pass": false,
+    "unnecessary_review": false
+  },
+  {
+    "id": "advice-v1-short-with-superseded-copy",
+    "http_status": 201,
+    "outcome": "needs_review",
+    "fields": {
+      "amount_minor": 42550,
+      "currency": "INR",
+      "reference": "V1-REM-086D",
+      "paid_on": null
+    },
+    "evidence": {
+      "amount_minor": {
+        "page": 2,
+        "snippet": "Applied funds [INR 425.50]    Settlement trace [V1-REM-086D]"
+      },
+      "currency": {
+        "page": 2,
+        "snippet": "Applied funds [INR 425.50]    Settlement trace [V1-REM-086D]"
+      },
+      "reference": {
+        "page": 2,
+        "snippet": "Applied funds [INR 425.50]    Settlement trace [V1-REM-086D]"
+      }
+    },
+    "supported_evidence": {
+      "amount_minor": true,
+      "currency": true,
+      "reference": true
+    },
+    "findings": [
+      "amount_mismatch/amount_minor"
+    ],
+    "discrepancies": [],
+    "false_pass": false,
+    "unnecessary_review": false
+  },
+  {
+    "id": "advice-v1-two-candidates",
+    "http_status": 201,
+    "outcome": "needs_review",
+    "fields": {
+      "amount_minor": null,
+      "currency": null,
+      "reference": null,
+      "paid_on": null
+    },
+    "evidence": {},
+    "supported_evidence": {},
+    "findings": [
+      "missing_field/amount_minor",
+      "missing_field/currency",
+      "missing_field/reference",
+      "ambiguous_payment_context"
+    ],
+    "discrepancies": [],
+    "false_pass": false,
+    "unnecessary_review": false
+  }
+]
