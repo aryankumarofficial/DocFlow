@@ -1,23 +1,21 @@
 # Current status
 
-**2026-12-07 · M3.1 deterministic extraction baseline · Verified locally, ready for diff review**
+**2026-12-07 · M3.2 optional extraction fallback · Verified locally, ready for diff review**
 
-M3.1 starts from `main` at `e4e34b4155dffdd703c63b2c07a91190de62e9ec`, after PR #4. The frozen `m3.1-v1` dataset contains 10 development PDFs from two layout families and 8 PDFs from a separate, held-out billing statement family. It includes image-only receipts, missing and conflicting fields, USD and EUR, and genuine text that can be mistaken for a paid amount or payment reference. The extractor and receipt rules ran unchanged.
+M3.2 starts from `main` at `156b598302578378b61cdeb0574ce4e061f0fdbb`. Fallback is off by default. Injecting a fake adapter enables the same extraction path for initial and replacement uploads. The adapter receives the candidate schema and up to five numbered receipt text pages capped at 4,000 characters each. Each recovered field requires strict types and an exact payment-labeled excerpt on the stated page. Canonical values use integer minor units, uppercase currency, and references with case and leading zeros preserved. Trusted fee and reference reuse checks remain in the intake workflow. [Fallback contract](AI-EVALUATION.md#m32-optional-extraction-fallback)
 
-The [baseline report](M3.1-BASELINE.md) records denominators, per-field scores, evidence support and expected versus observed check outcomes. Development exact match was 10/10 for all three fields. Held-out exact match was 3/8 for amount, 5/8 for currency and 3/8 for reference. The held-out manual-review rate matched the expected 5/8 in aggregate, but the extractor passed two cases that should have gone to review. All 13 held-out non-null excerpts appeared on their stated pages, and only 8 supported the predicted field in context.
+The opt-in context check runs before calling the adapter, including when all baseline fields are present. On three new synthetic cases, a conflicting amount, a conflicting reference, and a prior-payment heading each yielded `checks_passed` with the default path and `needs_review` with `ambiguous_payment_context` when enabled. Each opt-in case withheld all candidate fields and made zero adapter calls. The valid mock recovered `49900`, `INR`, and `000Ab7` with cited evidence. Wrong-page and irrelevant quotes left the affected fields unknown. Malformed output, timeout, and provider failure each saved `needs_review` with `extraction_fallback_failed`. Replays returned the saved result and did not call the adapter again.
 
 ## Local verification
 
-Linux, uv 0.13.9, Python 3.12.14, pypdf 6.21.4, disposable Postgres 17.12 and Chromium 156.0.8078.79. Commands ran from the repository root with `UV_CACHE_DIR=/tmp/docflow-uv-cache`.
+Linux, uv 0.13.9, Python 3.12.14, pypdf 6.21.4, disposable Postgres 16.2, and Chromium 156.0.8078.79. Commands ran from the repository root with `UV_CACHE_DIR=/tmp/docflow-uv-cache`.
 
 | Command | Outcome |
 |---|---|
-| `uv run --locked python -m evaluation.baseline --output-dir /tmp/docflow-m3.1` | Rebuilt all 18 PDFs, verified the frozen manifest SHA-256, and generated labels, per-case observations and the split report. |
-| `uv run --locked python -m evaluation.baseline --output-dir /tmp/docflow-m3.1-repeat` and `diff -qr /tmp/docflow-m3.1 /tmp/docflow-m3.1-repeat` | Outputs matched byte for byte. |
-| `uv run --locked pytest tests/unit/test_evaluation.py` | 16 passed. Covered reproducibility, split separation, true image-only PDFs, typed exact match, evidence, metric denominators and report output. |
-| `TEST_DATABASE_URL=postgresql+psycopg://docflow@127.0.0.1:55432/postgres CHROMIUM_EXECUTABLE=/usr/bin/chromium uv run --locked pytest` | 69 passed, 0 skipped, including the existing Postgres integration and browser suite. |
+| `TEST_DATABASE_URL=postgresql+psycopg://docflow@127.0.0.1:55432/postgres uv run --locked pytest tests/unit/test_extraction_fallback.py tests/integration/test_fallback_intake.py` | 32 passed, 0 skipped. |
+| `TEST_DATABASE_URL=postgresql+psycopg://docflow@127.0.0.1:55432/postgres CHROMIUM_EXECUTABLE=/usr/bin/chromium uv run --locked pytest` | 101 passed, 0 skipped, including Postgres integration and Chromium browser tests. |
 | `uv run --locked ruff check .`, `uv run --locked ruff format --check .`, `uv run --locked mypy`, and `git diff --check` | Passed. |
 
-The sample is synthetic, uses one fee and one held-out family, and scores the PDF text layer. Image-only cases expect null fields. `paid_on` stays deferred. Check outcomes cover isolated receipt checks. Hosted CI and the optional fallback are pending. M3 remains open.
+Hosted CI is pending. Context checks cover a limited set of payment labels and explicit historical markers in the PDF text layer. M3.2 used synthetic development fixtures and mocked responses. The eight frozen comparison cases were reserved for later fallback comparison. M3 remains open. [M3.1 baseline report](M3.1-BASELINE.md)
 
-**Next task** Implement the optional extraction fallback boundary and verify it with mocked responses on development layouts.
+**Next task** After diff review, run the held-out M3 comparison and report field accuracy, evidence support, and manual-review outcomes against the frozen M3.1 baseline.

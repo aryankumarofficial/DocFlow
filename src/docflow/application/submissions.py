@@ -92,10 +92,17 @@ def replay(store: Transaction, key: str, fingerprint: str) -> Result | None:
 
 
 @dataclass(frozen=True)
+class ReceiptExtraction:
+    receipt: Receipt
+    findings: tuple[Finding, ...] = ()
+
+
+@dataclass(frozen=True)
 class ReceiptChecks:
     extract: Callable[[bytes], Receipt]
     extractor_version: int
     provider_namespace: str
+    extract_with_fallback: Callable[[bytes], ReceiptExtraction] | None = None
 
     def check_and_save(
         self,
@@ -105,8 +112,13 @@ class ReceiptChecks:
         fee: Fee,
         pdf: bytes,
     ) -> Result:
-        receipt = self.extract(pdf)
-        findings = check_receipt(fee, receipt)
+        extraction = (
+            self.extract_with_fallback(pdf)
+            if self.extract_with_fallback is not None
+            else ReceiptExtraction(self.extract(pdf))
+        )
+        receipt = extraction.receipt
+        findings = check_receipt(fee, receipt) + extraction.findings
         if receipt.reference is not None and not store.claim_reference(
             self.provider_namespace, receipt.reference, registration.external_registration_id
         ):

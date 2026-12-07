@@ -42,6 +42,8 @@ Amounts are integers in minor units. Text rules use an `Amount paid:` line with 
 
 Intake and read errors return `code`, `message`, `request_id`, and an optional `field`. Limits return 413, unsupported media returns 415, invalid inputs or PDFs return 422, unknown or out-of-workspace records return 404, and conflicting replays return 409. Automated results describe paperwork checks. Payment settlement has not been verified.
 
+The [opt-in extraction path](AI-EVALUATION.md#m32-optional-extraction-fallback) can add `ambiguous_payment_context` or `extraction_fallback_failed` to the saved `checks`. Both findings produce `needs_review` and have no field or evidence of their own.
+
 ## M2.1 local review
 
 The review endpoints require the opt-in, direct loopback reviewer context documented in the [runbook](RUNBOOK.md). The server resolves the actor and workspace after authentication. Missing or incorrect credentials return **401** with a Basic challenge. A disabled or non-local reviewer context returns **403**. Unknown and out-of-workspace submission IDs both return **404**.

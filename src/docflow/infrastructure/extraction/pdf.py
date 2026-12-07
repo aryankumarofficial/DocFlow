@@ -1,5 +1,5 @@
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from io import BytesIO
 
 from pypdf import PdfReader
@@ -30,7 +30,7 @@ REFERENCE = re.compile(
 )
 
 
-def _page_text(pdf: bytes) -> Iterator[str]:
+def page_text(pdf: bytes) -> Iterator[str]:
     if len(pdf) > MAX_RECEIPT_BYTES:
         raise ReceiptLimitExceeded("The receipt exceeds 5 MB.")
     if not pdf.startswith(b"%PDF-"):
@@ -63,31 +63,39 @@ def _page_text(pdf: bytes) -> Iterator[str]:
         raise InvalidReceipt("The receipt must be a valid PDF.") from None
 
 
-def extract_receipt(pdf: bytes) -> Receipt:
+def payment_line(excerpt: str) -> tuple[int | None, set[str], str | None]:
+    if amount := AMOUNT.fullmatch(excerpt):
+        codes = {code.upper() for code in (amount["prefix"], amount["suffix"]) if code}
+        if len(codes) <= 1 and codes <= SUPPORTED_CURRENCIES:
+            minor = int(amount["major"]) * 100 + int((amount["fraction"] or "").ljust(2, "0"))
+            return minor, codes, None
+        return None, codes, None
+    if currency := CURRENCY.fullmatch(excerpt):
+        return None, {currency[1].upper()}, None
+    if reference := REFERENCE.fullmatch(excerpt):
+        return None, set(), reference[1]
+    return None, set(), None
+
+
+def extract_pages(pages: Iterable[str]) -> Receipt:
     amounts: dict[int, Evidence] = {}
     currencies: dict[str, Evidence] = {}
     references: dict[str, Evidence] = {}
     readable = False
-    for page, text in enumerate(_page_text(pdf), start=1):
+    for page, text in enumerate(pages, start=1):
         readable |= bool(text.strip())
         for line in text.splitlines():
             excerpt = line.strip(" \t")
             if len(excerpt) > MAX_EXCERPT_CHARACTERS:
                 continue
             evidence = Evidence(page, excerpt)
-            if amount := AMOUNT.fullmatch(excerpt):
-                codes = {code.upper() for code in (amount["prefix"], amount["suffix"]) if code}
-                for code in codes:
-                    currencies.setdefault(code, evidence)
-                if len(codes) <= 1 and codes <= SUPPORTED_CURRENCIES:
-                    minor = int(amount["major"]) * 100 + int(
-                        (amount["fraction"] or "").ljust(2, "0")
-                    )
-                    amounts.setdefault(minor, evidence)
-            elif currency := CURRENCY.fullmatch(excerpt):
-                currencies.setdefault(currency[1].upper(), evidence)
-            elif reference := REFERENCE.fullmatch(excerpt):
-                references.setdefault(reference[1], evidence)
+            minor, codes, reference = payment_line(excerpt)
+            if minor is not None:
+                amounts.setdefault(minor, evidence)
+            for code in codes:
+                currencies.setdefault(code, evidence)
+            if reference is not None:
+                references.setdefault(reference, evidence)
 
     amount_minor = next(iter(amounts)) if len(amounts) == 1 else None
     currency_code = next(iter(currencies)) if len(currencies) == 1 else None
@@ -101,3 +109,7 @@ def extract_receipt(pdf: bytes) -> Receipt:
     if reference_value is not None:
         evidence_by_field["reference"] = references[reference_value]
     return Receipt(amount_minor, currency_code, reference_value, evidence_by_field, readable)
+
+
+def extract_receipt(pdf: bytes) -> Receipt:
+    return extract_pages(page_text(pdf))

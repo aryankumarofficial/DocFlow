@@ -12,6 +12,11 @@ from docflow.application.submissions import Intake, ReceiptChecks
 from docflow.infrastructure.db.reviews import PostgresReviews
 from docflow.infrastructure.db.settings import postgres_url
 from docflow.infrastructure.db.submissions import Postgres
+from docflow.infrastructure.extraction.fallback import (
+    FALLBACK_EXTRACTOR_VERSION,
+    ExtractionProvider,
+    ReceiptFallback,
+)
 from docflow.infrastructure.extraction.pdf import EXTRACTOR_VERSION, extract_receipt
 from docflow.web.reviewer_context import LocalReviewerContext
 from docflow.web.reviews import router_for as review_router_for
@@ -22,7 +27,9 @@ DEMO_WORKSPACE = "demo"
 DEMO_PROVIDER_NAMESPACE = "training-demo"
 
 
-def create_app(database_url: URL | None = None) -> FastAPI:
+def create_app(
+    database_url: URL | None = None, *, fallback_provider: ExtractionProvider | None = None
+) -> FastAPI:
     # The PDF parser can include document-sourced text in diagnostics.
     parser_logger = logging.getLogger("pypdf")
     parser_logger.propagate = False
@@ -31,10 +38,12 @@ def create_app(database_url: URL | None = None) -> FastAPI:
     engine = create_engine(
         database_url or postgres_url(), isolation_level="READ COMMITTED", hide_parameters=True
     )
+    fallback = ReceiptFallback(fallback_provider) if fallback_provider is not None else None
     checks = ReceiptChecks(
         extract_receipt,
-        EXTRACTOR_VERSION,
+        FALLBACK_EXTRACTOR_VERSION if fallback is not None else EXTRACTOR_VERSION,
         provider_namespace=DEMO_PROVIDER_NAMESPACE,
+        extract_with_fallback=fallback,
     )
     intake = Intake(Postgres(engine, DEMO_WORKSPACE).transaction, checks)
 
