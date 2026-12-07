@@ -2,6 +2,7 @@
 
 - [x] **M1 — deterministic vertical slice.** Verified locally with seeded Postgres fees, saved snapshots, amount/currency/reference extraction, image-only handling, API intake/read, concurrent replay, and a browser retry after a lost response. Includes migrations, locked local setup, and CI configuration. Payment dates and windows are deferred and `paid_on` remains null. See [verification](STATUS.md), [API](API.md), and [runbook](RUNBOOK.md).
 - [ ] **M2 — reviewer workflow.** Inbox, decisions with audit history, cross-registration duplicate flag and race test, replacement flow, visibility/access verification. Include a demo from upload to decision.
+  - [x] **M2.1** Local workspace-scoped inbox and saved evidence detail, audited decisions, access and concurrency checks, and an upload-to-decision browser test. See [verification](STATUS.md).
 - [ ] **M3 — evidence-backed AI evaluation.** Optional hosted extraction fallback, bounded inputs and provider failures, evaluation report comparing baseline and fallback on held-out layouts. Enable fallback for the demo only if evidence supports it.
 - [ ] **M4 — placement release.** Synthetic public demo; deployment and rollback documentation; verify cold-start path, accessibility, smoke cases and isolation; short demo recording and README screenshots.
 - [ ] **Later, only on demand.** Policy citations through RAG, one authenticated website integration, then a second document workflow to validate reusable configuration.

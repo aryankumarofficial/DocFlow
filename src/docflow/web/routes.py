@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -21,7 +22,7 @@ WEB_DIR = Path(__file__).parent
 templates = Jinja2Templates(directory=WEB_DIR / "templates")
 
 
-def router_for(intake: Intake) -> APIRouter:
+def router_for(intake: Intake, review_available: Callable[[Request], bool]) -> APIRouter:
     router = APIRouter()
 
     async def submit(request: Request, key: str) -> tuple[SubmissionView, bool]:
@@ -127,7 +128,7 @@ def router_for(intake: Intake) -> APIRouter:
         return templates.TemplateResponse(
             request,
             "result.html",
-            {"submission": result},
+            {"submission": result, "review_available": review_available(request)},
             headers={"Cache-Control": "no-store"},
         )
 
@@ -146,4 +147,4 @@ def router_for(intake: Intake) -> APIRouter:
 
 async def request_error_handler(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, RequestError)
-    return JSONResponse(exc.payload(), status_code=exc.status)
+    return JSONResponse(exc.payload(), status_code=exc.status, headers=exc.headers)

@@ -31,6 +31,9 @@ submissions = sa.table(
     sa.column("ticket_category"),
     sa.column("idempotency_key"),
     sa.column("fingerprint"),
+    sa.column("created_at", sa.DateTime(timezone=True)),
+    sa.column("review_state"),
+    sa.column("review_revision"),
 )
 extractions = sa.table(
     "extraction_results",

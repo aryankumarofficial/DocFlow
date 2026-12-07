@@ -1,0 +1,279 @@
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from threading import Barrier
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from httpx2 import Auth, Response
+from sqlalchemy import Connection, create_engine, text
+from sqlalchemy.engine import URL
+from sqlalchemy.exc import IntegrityError
+
+from docflow.main import create_app
+from tests.integration.test_submissions import FIELDS, upload
+from tests.synthetic import MATCH, pdf_bytes
+
+AUTH = ("demo-reviewer", "synthetic-test-review-secret")
+INBOX = "/v1/submissions"
+APPROVE: dict[str, str | int] = {"decision": "approve", "expected_revision": 0}
+
+
+@pytest.fixture
+def reviewer(database: URL, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    monkeypatch.setenv("DOCFLOW_LOCAL_REVIEW_PASSWORD", AUTH[1])
+    with TestClient(
+        create_app(database), base_url="http://127.0.0.1", client=("127.0.0.1", 50001)
+    ) as client:
+        client.auth = AUTH
+        yield client
+
+
+@pytest.fixture
+def sql(database: URL) -> Iterator[Connection]:
+    engine = create_engine(database)
+    try:
+        with engine.connect() as connection:
+            yield connection
+    finally:
+        engine.dispose()
+
+
+def submit(client: TestClient, *, mismatch: bool = False) -> Response:
+    lines = ("Amount paid: INR 349.00", MATCH[1]) if mismatch else MATCH
+    response = upload(
+        client,
+        str(uuid4()),
+        pdf_bytes(lines),
+        fields=FIELDS | {"external_registration_id": f"SYNTH-{uuid4().hex}"},
+    )
+    assert response.status_code == 201, response.text
+    return response
+
+
+def test_review_access_requires_local_demo_credentials_and_workspace(
+    reviewer: TestClient,
+    database: URL,
+    sql: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    saved = submit(reviewer)
+    submission_id = saved.json()["id"]
+    endpoint = f"{INBOX}/{submission_id}/review"
+    html_detail = f"/review/{submission_id}"
+    with sql.begin():
+        sql.execute(text("INSERT INTO workspaces (id) VALUES ('review-other')"))
+        sql.execute(
+            text("UPDATE submissions SET workspace_id = 'review-other' WHERE id = :id"),
+            {"id": submission_id},
+        )
+
+    assert reviewer.get(endpoint).status_code == 404
+    assert reviewer.get(html_detail).status_code == 404
+    assert reviewer.post(endpoint, json=APPROVE).status_code == 404
+    assert (
+        reviewer.post(endpoint, json=APPROVE | {"workspace_id": "review-other"}).status_code == 422
+    )
+    assert all(
+        row["id"] != submission_id
+        for row in reviewer.get(INBOX, params={"workspace_id": "review-other"}).json()["items"]
+    )
+    with sql.begin():
+        assert (
+            sql.execute(
+                text("SELECT count(*) FROM review_history WHERE submission_id = :id"),
+                {"id": submission_id},
+            ).scalar_one()
+            == 0
+        )
+
+    for method, path in [
+        ("GET", INBOX),
+        ("GET", endpoint),
+        ("POST", endpoint),
+        ("GET", "/review"),
+        ("GET", html_detail),
+    ]:
+        response = reviewer.request(method, path, auth=Auth(), json=APPROVE)
+        assert response.status_code == 401
+        assert response.headers["www-authenticate"].startswith("Basic")
+        assert reviewer.request(method, path, auth=("wrong-actor", AUTH[1])).status_code == 401
+        assert reviewer.request(method, path, headers={"Host": "example.test"}).status_code == 403
+        assert (
+            reviewer.request(method, path, headers={"X-Forwarded-For": "127.0.0.1"}).status_code
+            == 403
+        )
+
+    with TestClient(
+        create_app(database), base_url="http://127.0.0.1", client=("192.0.2.1", 50001)
+    ) as remote:
+        assert remote.get(INBOX, auth=AUTH).status_code == 403
+
+    monkeypatch.delenv("DOCFLOW_LOCAL_REVIEW_PASSWORD")
+    with TestClient(
+        create_app(database), base_url="http://127.0.0.1", client=("127.0.0.1", 50001)
+    ) as disabled:
+        assert disabled.get(INBOX, auth=AUTH).status_code == 403
+        assert disabled.post(endpoint, auth=AUTH, json=APPROVE).status_code == 403
+
+
+def test_inbox_filters_and_cursor_stay_stable_with_ties_and_new_uploads(
+    reviewer: TestClient, sql: Connection
+) -> None:
+    ids = [UUID(submit(reviewer, mismatch=True).json()["id"]) for _ in range(22)]
+    with sql.begin():
+        sql.execute(
+            text("UPDATE submissions SET created_at = statement_timestamp() WHERE id = ANY(:ids)"),
+            {"ids": ids},
+        )
+    query = {"result": "needs_review", "review_state": "pending"}
+    first = reviewer.get(INBOX, params=query).json()
+    sorted_ids = [str(identifier) for identifier in sorted(ids, reverse=True)]
+    assert [row["id"] for row in first["items"]] == sorted_ids[:20]
+    assert all(row["findings_count"] == 1 for row in first["items"])
+
+    newer_id = submit(reviewer, mismatch=True).json()["id"]
+    later = reviewer.get(INBOX, params=query | {"cursor": first["next_cursor"]}).json()
+    assert [row["id"] for row in later["items"]][:2] == sorted_ids[20:]
+    assert not set(row["id"] for row in later["items"]) & {*sorted_ids[:20], newer_id}
+    assert reviewer.get(INBOX, params=query).json()["items"][0]["id"] == newer_id
+
+    endpoint = f"{INBOX}/{newer_id}/review"
+    assert reviewer.post(endpoint, json=APPROVE).status_code == 200
+    assert reviewer.get(INBOX, params=query).json()["items"][0]["id"] == sorted_ids[0]
+    approved = reviewer.get(INBOX, params=query | {"review_state": "approved"}).json()
+    assert approved["items"][0]["id"] == newer_id
+    passed = reviewer.get(INBOX, params={"result": "checks_passed", "review_state": "approved"})
+    assert all(
+        row["id"] != newer_id and row["result"] == "checks_passed" for row in passed.json()["items"]
+    )
+    for field in ("result", "review_state", "cursor"):
+        assert reviewer.get(INBOX, params={field: "invalid"}).status_code == 422
+
+
+def test_notes_and_attribution_and_append_only_history(
+    reviewer: TestClient, sql: Connection
+) -> None:
+    saved = submit(reviewer, mismatch=True)
+    submission_id = saved.json()["id"]
+    endpoint = f"{INBOX}/{submission_id}/review"
+    assert reviewer.get(endpoint).json() == {
+        "submission": saved.json(),
+        "review_state": "pending",
+        "revision": 0,
+        "history": [],
+    }
+
+    for decision in ("reject", "request_replacement"):
+        for fields in ({}, {"note": " \t\n "}, {"note": None}):
+            response = reviewer.post(endpoint, json=APPROVE | {"decision": decision} | fields)
+            assert response.status_code == 422
+            assert response.json()["field"] == "note"
+    for invalid_fields in (
+        {"actor": "spoofed"},
+        {"reviewer_id": "spoofed"},
+        {"expected_revision": "0"},
+        {"expected_revision": True},
+    ):
+        assert reviewer.post(endpoint, json=APPROVE | invalid_fields).status_code == 422
+    assert reviewer.post(endpoint, data=APPROVE).status_code == 415
+
+    expected = [
+        ("reject", " Illegible total. ", "pending", "rejected", "Illegible total."),
+        (
+            "request_replacement",
+            "Send a clearer copy.",
+            "rejected",
+            "replacement_requested",
+            "Send a clearer copy.",
+        ),
+        ("approve", None, "replacement_requested", "approved", None),
+    ]
+    entries = []
+    for revision, (decision, note, prior, state, stored_note) in enumerate(expected, 1):
+        response = reviewer.post(
+            endpoint, json={"decision": decision, "note": note, "expected_revision": revision - 1}
+        )
+        assert response.status_code == 200, response.text
+        event = response.json()
+        assert datetime.fromisoformat(event["decided_at"]).utcoffset() is not None
+        assert event == {
+            "revision": revision,
+            "actor": AUTH[0],
+            "prior_state": prior,
+            "state": state,
+            "decision": decision,
+            "note": stored_note,
+            "decided_at": event["decided_at"],
+        }
+        entries.append(event)
+
+    assert reviewer.post(endpoint, json=APPROVE).status_code == 409
+    detail = reviewer.get(endpoint).json()
+    assert detail == {
+        "submission": saved.json(),
+        "review_state": "approved",
+        "revision": 3,
+        "history": list(reversed(entries)),
+    }
+    assert reviewer.get(saved.headers["location"]).json() == saved.json()
+    for statement in (
+        "UPDATE review_history SET note = 'changed' WHERE submission_id = :id",
+        "DELETE FROM review_history WHERE submission_id = :id",
+        "TRUNCATE review_history",
+    ):
+        with pytest.raises(IntegrityError, match="append-only"), sql.begin():
+            sql.execute(text(statement), {"id": submission_id})
+
+
+def test_competing_decisions_commit_one_history_entry(
+    reviewer: TestClient, sql: Connection
+) -> None:
+    submission_id = submit(reviewer).json()["id"]
+    endpoint = f"{INBOX}/{submission_id}/review"
+    ready = Barrier(2)
+
+    def decide(payload: dict[str, str | int]) -> Response:
+        ready.wait(timeout=10)
+        return reviewer.post(endpoint, json=payload)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        approve = workers.submit(decide, APPROVE)
+        reject = workers.submit(decide, APPROVE | {"decision": "reject", "note": "Wrong amount."})
+        responses = [approve.result(timeout=20), reject.result(timeout=20)]
+    winner, loser = sorted(responses, key=lambda response: response.status_code)
+    assert (winner.status_code, loser.status_code) == (200, 409)
+    assert loser.json()["code"] == "stale_review"
+    detail = reviewer.get(endpoint).json()
+    assert detail["review_state"] == winner.json()["state"]
+    assert detail["revision"] == 1
+    assert detail["history"] == [winner.json()]
+    with sql.begin():
+        assert (
+            sql.execute(
+                text("SELECT count(*) FROM review_history WHERE submission_id = :id"),
+                {"id": submission_id},
+            ).scalar_one()
+            == 1
+        )
+
+
+def test_history_insert_failure_rolls_back_decision(reviewer: TestClient, sql: Connection) -> None:
+    endpoint = f"{INBOX}/{submit(reviewer).json()['id']}/review"
+    with sql.begin():
+        sql.execute(
+            text("""
+            ALTER TABLE review_history ADD CONSTRAINT synthetic_test_failure
+            CHECK (note IS DISTINCT FROM 'force audit failure') NOT VALID
+        """)
+        )
+    try:
+        with pytest.raises(IntegrityError, match="synthetic_test_failure"):
+            reviewer.post(endpoint, json=APPROVE | {"note": "force audit failure"})
+        detail = reviewer.get(endpoint).json()
+        assert (detail["review_state"], detail["revision"], detail["history"]) == ("pending", 0, [])
+        assert reviewer.post(endpoint, json=APPROVE).status_code == 200
+    finally:
+        with sql.begin():
+            sql.execute(text("ALTER TABLE review_history DROP CONSTRAINT synthetic_test_failure"))

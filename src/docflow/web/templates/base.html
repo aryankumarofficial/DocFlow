@@ -11,8 +11,13 @@
     h1, h2 { line-height: 1.2; }
     h2 { font-size: 1.2rem; }
     label { display: block; font-weight: 600; margin-top: 1rem; }
-    input, select, button { font: inherit; max-width: 100%; }
+    input, select, textarea, button { font: inherit; max-width: 100%; }
     input:not([type=file]), select { box-sizing: border-box; width: 100%; padding: .45rem; }
+    textarea { box-sizing: border-box; width: 100%; padding: .45rem; }
+    .inbox-item, .review-section { margin-top: 1rem; }
+    .inbox-item h2 { margin-top: 0; overflow-wrap: anywhere; }
+    .history li + li { margin-top: 1rem; }
+    .history p { white-space: pre-wrap; overflow-wrap: anywhere; }
     button { display: block; margin-top: 1.2rem; padding: .6rem 1rem; border: 0;
       border-radius: .35rem; background: #194493; color: white; cursor: pointer; }
     button:disabled { opacity: .65; cursor: progress; }

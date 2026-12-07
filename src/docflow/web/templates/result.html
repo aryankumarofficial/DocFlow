@@ -1,43 +1,9 @@
 {% extends "base.html" %}
 {% block title %}Receipt result | DocFlow{% endblock %}
-{% macro money(amount, currency) -%}
-  {%- if amount is none -%}Unknown
-  {%- else -%}{{ currency or "Unknown currency" }} {{ "%d.%02d"|format(amount // 100, amount % 100) }}
-  {%- endif -%}
-{%- endmacro %}
 {% block content %}
-{% set labels = {"amount_minor": "Amount paid", "currency": "Currency", "reference": "Payment reference"} %}
 <h1>Receipt result</h1>
-<section aria-label="Saved check result">
-  <h2>{{ "Checks passed" if submission.result == "checks_passed" else "Needs review" }}</h2>
-  <p>Payment settlement has not been verified.</p>
-  <dl>
-    <div><dt>Registration ID</dt><dd>{{ submission.registration.external_registration_id }}</dd></div>
-    <div><dt>Expected amount</dt><dd>{{ money(submission.expected_minor, submission.expected_currency) }}</dd></div>
-    <div><dt>Observed amount</dt><dd>{{ money(submission.fields.amount_minor, submission.fields.currency) }}</dd></div>
-    <div><dt>Payment reference</dt><dd>{{ submission.fields.reference or "Unknown" }}</dd></div>
-  </dl>
-  {% if submission.checks %}
-  <h2>Findings</h2>
-  <ul>
-    {% for check in submission.checks %}
-      {% if check.code == "missing_field" %}<li>{{ labels[check.field] }} is missing or unsupported.</li>
-      {% elif check.code == "amount_mismatch" %}<li>The receipt amount differs from the registration fee.</li>
-      {% elif check.code == "currency_mismatch" %}<li>The receipt currency differs from the registration currency.</li>
-      {% elif check.code == "unreadable_document" %}<li>No readable text was found in this PDF.</li>
-      {% endif %}
-    {% endfor %}
-  </ul>
-  {% endif %}
-  {% if submission.evidence %}
-  <h2>Receipt evidence</h2>
-    {% for field, item in submission.evidence|dictsort %}
-    <details open>
-      <summary>{{ labels[field] }} (page {{ item.page }})</summary>
-      <pre>{{ item.snippet }}</pre>
-    </details>
-    {% endfor %}
-  {% endif %}
-</section>
+{% set evidence_open = true %}
+{% include "saved_checks.html" %}
+{% if review_available %}<p><a href="/review">Reviewer inbox</a></p>{% endif %}
 <p><a href="/">Start a new upload</a></p>
 {% endblock %}

@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}Review {{ submission.registration.external_registration_id }} | DocFlow{% endblock %}
+{% block content %}
+<p><a href="/review">Reviewer inbox</a></p>
+<h1>Review {{ submission.registration.external_registration_id }}</h1>
+<p>{{ submission.registration.event_id }} · {{ submission.registration.ticket_category }}</p>
+{% if stale %}
+<p role="alert" tabindex="-1" id="stale-review">
+  Another decision was saved. The latest state and history are shown below.
+</p>
+{% endif %}
+{% include "saved_checks.html" %}
+
+<section class="review-section" aria-labelledby="review-heading">
+  <h2 id="review-heading">Reviewer decision</h2>
+  <p>Current state: <strong>{{ state_labels[view.review_state] }}</strong></p>
+  <noscript><p>Enable JavaScript to save a review decision.</p></noscript>
+  <form id="decision-form" method="post" action="/v1/submissions/{{ submission.id }}/review"
+        data-revision="{{ view.revision }}">
+    <label for="decision">Decision</label>
+    <select id="decision" required>
+      <option value="">Choose a decision</option>
+      {% for value, label in decision_labels.items() %}
+      <option value="{{ value }}">{{ label }}</option>
+      {% endfor %}
+    </select>
+    <label for="note">Note</label>
+    <textarea id="note" rows="3" maxlength="2000" aria-describedby="note-help"></textarea>
+    <p id="note-help">A note is required for rejection and replacement requests.</p>
+    <p id="decision-error" role="alert" tabindex="-1"></p>
+    <p id="decision-progress" role="status"></p>
+    <button type="submit" disabled>Save decision</button>
+  </form>
+</section>
+
+<section class="review-section" aria-labelledby="history-heading">
+  <h2 id="history-heading">Decision history</h2>
+  {% if view.history %}
+  <ol class="history" aria-label="Decisions, newest first">
+    {% for event in view.history %}
+    <li>
+      <strong>{{ state_labels[event.state] }}</strong> · {{ event.actor }} ·
+      <time datetime="{{ event.decided_at.isoformat() }}">
+        {{ event.decided_at.strftime("%Y-%m-%d %H:%M:%S %Z") }}
+      </time>
+      <div>Previous state: {{ state_labels[event.prior_state] }} · Revision {{ event.revision }}</div>
+      {% if event.note %}<p>{{ event.note }}</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  <p>No decisions recorded.</p>
+  {% endif %}
+</section>
+
+<script>
+  const form = document.getElementById("decision-form");
+  const button = form.querySelector("button");
+  const decision = document.getElementById("decision");
+  const note = document.getElementById("note");
+  const error = document.getElementById("decision-error");
+  const progress = document.getElementById("decision-progress");
+
+  document.getElementById("stale-review")?.focus();
+  button.disabled = false;
+  decision.addEventListener("change", () => {
+    note.required = decision.value === "reject" || decision.value === "request_replacement";
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    error.textContent = "";
+    progress.textContent = "Saving decision…";
+    const payload = {
+      decision: decision.value, note: note.value, expected_revision: Number(form.dataset.revision),
+    };
+    try {
+      const response = await fetch(form.action, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(payload),
+      });
+      if (response.ok || response.status === 409) {
+        window.location.replace(window.location.pathname + (response.ok ? "" : "?stale=true"));
+        return;
+      }
+      const problem = await response.json();
+      error.textContent = problem.message || "The decision could not be saved.";
+      (problem.field === "note" ? note : error).focus();
+    } catch {
+      error.textContent = "The response could not be read. Refresh to check the latest decision.";
+      error.focus();
+    }
+    progress.textContent = "";
+    button.disabled = false;
+  });
+</script>
+{% endblock %}

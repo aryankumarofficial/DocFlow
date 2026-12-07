@@ -46,6 +46,19 @@ Open `http://127.0.0.1:3000/`. Choose Training Demo and Standard, enter a synthe
 | `training-demo` | `student` | INR 299.00 |
 | `training-advanced` | `standard` | INR 799.00 |
 
+## Local reviewer desk
+
+Apply the migrations to a disposable synthetic database. Set `DOCFLOW_LOCAL_REVIEW_PASSWORD` to a strong ASCII password in the server process environment to enable review. With Bash, start a direct loopback listener as follows:
+
+```sh
+read -rs -p "Local reviewer password: " DOCFLOW_LOCAL_REVIEW_PASSWORD
+printf '\n'
+export DOCFLOW_LOCAL_REVIEW_PASSWORD
+uv run --locked uvicorn --factory docflow.main:create_app --host 127.0.0.1 --port 3000 --no-proxy-headers
+```
+
+Open `http://127.0.0.1:3000/review` and use the username `demo-reviewer` with that password. Keep the reviewer listener on loopback for direct access from the same machine. The demo setting grants one fixed reviewer account in the `demo` workspace. Leave the password unset for intake-only mode. Downgrading below `0003_reviewer_decisions` removes review state and audit history from the database.
+
 ## Verification
 
 Install Chromium using the locked Playwright version. On a Linux runner that also needs browser system libraries, use `uv run --locked playwright install --with-deps chromium`.

@@ -8,7 +8,10 @@ The upload page URL carries a server-generated attempt key. If the response is l
 
 The result shows expected and observed amounts, payment reference, findings in plain language, and escaped page-numbered excerpts. Unknown fields are labeled. Every result states “Payment settlement has not been verified.”
 
-## M2 review desk
-Inbox: status filters, newest first with stable pagination, registration ID, event, findings count, and current review state. Include empty/loading/error states. Detail: expected and observed side by side, evidence expandable by field, decisions and history. Require justification for rejection or replacement requests. After a stale update, refresh the state rather than silently overriding another review.
+## M2.1 local review desk
 
-Use keyboard-accessible labels and controls, semantic status text in addition to colors, visible focus, and responsive result rows. Public demo: prefer a seeded read-only experience with no arbitrary upload. If offering public synthetic upload, isolate data per session and throttle it; reviewer actions must not affect other visitors.
+With local review enabled, the receipt result links to the reviewer inbox at `/review`. The inbox shows registration ID, event, automated result, findings count, and current review state. Filters apply to the automated result and human review state. The next-page link retains the filters and continues in newest-first order. The inbox shows loading, empty, and invalid-filter messages.
+
+`/review/{id}` shows the saved expected and observed amounts side by side, expandable page-numbered excerpts, findings, current human review state, and decision history. Choose Approve, Reject, or Request replacement. The last two require a note. A stale decision reloads the detail with the latest state and history for the reviewer to read before choosing again. The same paperwork-only settlement notice appears on the receipt and review screens.
+
+Reviewer controls are limited to direct local synthetic use. Public release and replacement uploads are later work.

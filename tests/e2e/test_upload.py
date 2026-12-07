@@ -13,9 +13,16 @@ from sqlalchemy.engine import URL
 from docflow.main import create_app
 from tests.synthetic import MATCH
 
+REVIEW_PASSWORD = "synthetic-browser-review-password"
+
 
 @pytest.fixture
-def server(database: URL) -> Iterator[str]:
+def server(
+    database: URL, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[str]:
+    monkeypatch.delenv("DOCFLOW_LOCAL_REVIEW_PASSWORD", raising=False)
+    if getattr(request, "param", None) is not None:
+        monkeypatch.setenv("DOCFLOW_LOCAL_REVIEW_PASSWORD", request.param)
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         address = f"http://127.0.0.1:{listener.getsockname()[1]}"
@@ -105,4 +112,60 @@ def test_browser_retries_after_lost_response_and_shows_saved_result(
             expect(page.locator("#evidence-script")).to_have_count(0)
         finally:
             engine.dispose()
+        browser.close()
+
+
+@pytest.mark.parametrize("server", [REVIEW_PASSWORD], indirect=True)
+def test_browser_upload_to_audited_review_decision(server: str) -> None:
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_EXECUTABLE"))
+        context = browser.new_context(
+            http_credentials={
+                "username": "demo-reviewer",
+                "password": REVIEW_PASSWORD,
+            }
+        )
+        page = context.new_page()
+        page.goto(server)
+        with page.expect_download() as sample:
+            page.get_by_role("link", name="amount mismatch", exact=True).click()
+        page.get_by_label("Registration ID").fill("SYNTH-REVIEW-BROWSER")
+        page.get_by_label("PDF receipt").set_input_files(sample.value.path())
+        page.get_by_role("button", name="Check receipt").click()
+        expect(page.get_by_role("heading", name="Receipt result")).to_be_visible()
+
+        page.get_by_role("link", name="Reviewer inbox").click()
+        expect(page.get_by_role("heading", name="Reviewer inbox")).to_be_visible()
+        page.get_by_label("Automated result").select_option("needs_review")
+        page.get_by_label("Review state").select_option("pending")
+        page.get_by_role("button", name="Apply filters").click()
+        page.get_by_role("link", name="SYNTH-REVIEW-BROWSER").click()
+        expect(page.get_by_role("heading", name="Review SYNTH-REVIEW-BROWSER")).to_be_visible()
+        expect(page.get_by_text("INR 499.00", exact=True)).to_be_visible()
+        expect(page.get_by_text("INR 349.00", exact=True)).to_be_visible()
+        page.get_by_text("Amount paid (page 1)", exact=True).click()
+        open_evidence = page.locator("details[open]")
+        expect(open_evidence.get_by_text("Amount paid: INR 349.00", exact=True)).to_be_visible()
+
+        stale_page = context.new_page()
+        stale_page.goto(page.url)
+
+        page.get_by_label("Decision", exact=True).select_option("request_replacement")
+        expect(page.get_by_label("Note", exact=True)).to_have_attribute("required", "")
+        page.get_by_label("Note", exact=True).fill("Please send a receipt for the full fee.")
+        page.get_by_role("button", name="Save decision").click()
+        expect(page.get_by_text("Current state: Replacement requested")).to_be_visible()
+        history = page.get_by_role("list", name="Decisions, newest first")
+        expect(history.get_by_text("Please send a receipt for the full fee.")).to_be_visible()
+        expect(history.get_by_text("Previous state: Pending · Revision 1")).to_be_visible()
+        expect(history.get_by_text("demo-reviewer", exact=False)).to_be_visible()
+        expect(page.get_by_role("heading", name="Needs review")).to_be_visible()
+        stale_page.get_by_label("Decision", exact=True).select_option("approve")
+        stale_page.get_by_role("button", name="Save decision").click()
+        expect(
+            stale_page.get_by_role("alert").filter(has_text="Another decision was saved")
+        ).to_be_visible()
+        expect(stale_page.get_by_text("Current state: Replacement requested")).to_be_visible()
+        stale_history = stale_page.get_by_role("list", name="Decisions, newest first")
+        expect(stale_history.get_by_role("listitem")).to_have_count(1)
         browser.close()
