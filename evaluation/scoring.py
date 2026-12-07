@@ -6,7 +6,7 @@ from io import BytesIO
 
 from pypdf import PdfReader
 
-from docflow.domain.registration import Evidence, EvidenceField, check_receipt
+from docflow.domain.registration import Evidence, EvidenceField, Finding, Receipt, check_receipt
 from docflow.infrastructure.extraction.pdf import extract_receipt
 from evaluation.dataset import FEE, FIELDS, Case
 
@@ -70,12 +70,16 @@ def score_field(
 
 
 def observe(case: Case, pdf: bytes) -> Observation:
-    receipt = extract_receipt(pdf)
+    return score_receipt(case, page_texts(pdf), extract_receipt(pdf))
+
+
+def score_receipt(
+    case: Case, pages: tuple[str, ...], receipt: Receipt, extra_findings: tuple[Finding, ...] = ()
+) -> Observation:
     findings = tuple(
         f"{finding.code}/{finding.field}" if finding.field else finding.code
-        for finding in check_receipt(FEE, receipt)
+        for finding in check_receipt(FEE, receipt) + extra_findings
     )
-    pages = page_texts(pdf)
     fields = {
         field: score_field(
             getattr(case.expected, field),

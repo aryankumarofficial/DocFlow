@@ -21,6 +21,12 @@ The adapter can fill a missing field only when its entire excerpt matches a line
 
 A future hosted adapter requires separate evaluation and versioned adapter and prompt metadata with high-level timings. Keep full prompt text out of logs.
 
+## M3.3 held-out mock comparison
+
+Run `uv run --locked python -m evaluation.compare_fallback --output-dir /tmp/docflow-m3.3` from the repository root. The runner verifies the full frozen M3.1 manifest, evaluates only the eight held-out billing statements, and writes `report.md` and `observations.json`. See the [recorded per-case comparison](M3.3-COMPARISON.md).
+
+The three paths are rules-only, opt-in with an abstaining provider, and opt-in with a deterministic text-only provider. The abstaining path isolates the context guard. The mock proposes candidates from M3.2's existing alternate labels and uses the original page and line as evidence. Frozen labels and evidence anchors are used for integrity verification and scoring. The comparison runs the same extraction and fee checks used by intake on each PDF independently.
+
 ## Release evidence
 Separate data by layout/source template to avoid overly similar training/development and test examples. Hold out a layout for the AI comparison; include ambiguous values, missing fields, non-INR, and simulated provider failures. Report denominator, field exact match, incorrect non-null extraction rate, and manual-review rate for rules-only versus fallback. Record latency and model calls per submission if measured. An AI improvement must not increase unsupported acceptance; if the baseline wins, retain it as the default. Report synthetic dataset limitations; never imply production accuracy.
 
