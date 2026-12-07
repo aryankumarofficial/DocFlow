@@ -8,6 +8,8 @@ FindingCode = Literal[
     "amount_mismatch",
     "currency_mismatch",
     "reused_reference",
+    "ambiguous_payment_context",
+    "extraction_fallback_failed",
 ]
 
 

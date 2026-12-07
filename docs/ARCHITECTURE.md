@@ -13,6 +13,7 @@ One FastAPI service uses Postgres. Routes and templates call the application use
 | `src/docflow/domain/registration.py` | Fee and receipt values, evidence, and deterministic checks |
 | `src/docflow/infrastructure/db/` | Postgres settings, queries, and transaction adapter |
 | `src/docflow/infrastructure/extraction/pdf.py` | Bounded PDF text extraction and evidence matching |
+| `src/docflow/infrastructure/extraction/fallback.py` | Opt-in context checks, fake provider boundary, and candidate verification |
 | `migrations/` | Alembic schema and synthetic workspace fee versions |
 | `tests/` | Unit, real Postgres integration, and Chromium smoke tests |
 
@@ -44,6 +45,6 @@ Migration `0005_replacement_links` adds a link to the original decision revision
 
 Review detail loads direct links by workspace alongside the saved result and history. The ordinary saved-read query only serves initial intake attempts. The PDF retention policy applies to replacement PDFs as well.
 
-## Subsequent milestones
+## M3.2 extraction fallback
 
-M3 may add a bounded extraction fallback based on evaluation results. See the [roadmap](ROADMAP.md).
+Both intake flows use the same `ReceiptChecks`. At composition, an injected fake provider selects the optional extraction path. The extraction boundary returns supported receipt fields and any extraction findings. The application combines those findings with deterministic fee and reference reuse checks before saving the result. See the [fallback contract](AI-EVALUATION.md#m32-optional-extraction-fallback).
