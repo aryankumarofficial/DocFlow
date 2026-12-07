@@ -13,7 +13,8 @@ One FastAPI service uses Postgres. Routes and templates call the application use
 | `src/docflow/domain/registration.py` | Fee and receipt values, evidence, and deterministic checks |
 | `src/docflow/infrastructure/db/` | Postgres settings, queries, and transaction adapter |
 | `src/docflow/infrastructure/extraction/pdf.py` | Bounded PDF text extraction and evidence matching |
-| `src/docflow/infrastructure/extraction/fallback.py` | Opt-in context checks, fake provider boundary, and candidate verification |
+| `src/docflow/infrastructure/extraction/current_payment.py` | Deterministic payment-record selection and review findings |
+| `src/docflow/infrastructure/extraction/fallback.py` | Opt-in fake provider boundary and candidate verification |
 | `migrations/` | Alembic schema and synthetic workspace fee versions |
 | `tests/` | Unit, real Postgres integration, and Chromium smoke tests |
 

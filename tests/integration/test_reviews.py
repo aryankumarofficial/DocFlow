@@ -15,6 +15,7 @@ from docflow.application.reviews import ReviewPosition
 from docflow.infrastructure.db.reviews import PostgresReviewTransaction
 from docflow.main import create_app
 from tests.conftest import migrate, temporary_database
+from tests.current_payment_fixtures import competing_row, current_with_history
 from tests.integration.test_submissions import FIELDS, upload
 from tests.synthetic import MATCH, pdf_bytes
 
@@ -620,3 +621,51 @@ def test_migration_keeps_existing_replacement_request_uploadable(
             response = replace(api, original_id, str(uuid4()), pdf_bytes(MATCH))
             assert response.status_code == 201
             assert api.get(review_url).json()["history"] == [event.json()]
+
+
+@pytest.mark.parametrize("as_replacement", [False, True], ids=["initial", "replacement"])
+@pytest.mark.parametrize("competing", [True, False], ids=["competing", "clean-current"])
+def test_current_payment_context_is_saved_and_replayed(
+    reviewer: TestClient, as_replacement: bool, competing: bool
+) -> None:
+    token = f"DEV-{uuid4().hex}"
+    reference = f"Payment reference: {token}"
+    pdf = competing_row(reference) if competing else current_with_history(reference)
+    key = str(uuid4())
+    if as_replacement:
+        original = submit(reviewer, mismatch=True).json()
+        request_replacement(reviewer, original["id"])
+        first = replace(reviewer, original["id"], key, pdf)
+        replayed = replace(reviewer, original["id"], key, pdf)
+        assert reviewer.get(f"{INBOX}/{original['id']}").json() == original
+    else:
+        fields = FIELDS | {"external_registration_id": token}
+        first = upload(reviewer, key, pdf, fields=fields)
+        replayed = upload(reviewer, key, pdf, fields=fields)
+
+    assert first.status_code == 201, first.text
+    body = first.json()
+    assert replayed.status_code == 200
+    assert replayed.json() == body
+    saved = reviewer.get(first.headers["location"]).json()
+    assert (saved["submission"] if as_replacement else saved) == body
+    if competing:
+        assert body["result"] == "needs_review"
+        assert body["checks"][-1]["code"] == "ambiguous_payment_context"
+        assert body["fields"]["reference"] is None
+        assert body["evidence"] == {}
+    else:
+        assert body["result"] == "checks_passed"
+        assert body["fields"]["reference"] == token
+        assert body["evidence"]["amount_minor"] == {"page": 2, "snippet": MATCH[0]}
+
+    other = upload(
+        reviewer,
+        str(uuid4()),
+        pdf_bytes((MATCH[0], f"Payment reference: {token}")),
+        fields=FIELDS | {"external_registration_id": f"OTHER-{token}"},
+    )
+    assert other.status_code == 201, other.text
+    assert [item["code"] for item in other.json()["checks"]] == (
+        [] if competing else ["reused_reference"]
+    )

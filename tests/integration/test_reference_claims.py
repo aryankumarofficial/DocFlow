@@ -10,7 +10,10 @@ from sqlalchemy.engine import URL
 
 from docflow.application.submissions import Intake, ReceiptChecks, Registration, Result
 from docflow.infrastructure.db.submissions import Postgres, PostgresTransaction
-from docflow.infrastructure.extraction.pdf import EXTRACTOR_VERSION, extract_receipt
+from docflow.infrastructure.extraction.current_payment import (
+    EXTRACTOR_VERSION,
+    extract_current_receipt,
+)
 from docflow.main import DEMO_PROVIDER_NAMESPACE, DEMO_WORKSPACE, create_app
 from tests.conftest import migrate, temporary_database
 from tests.integration.test_submissions import FIELDS, upload
@@ -111,7 +114,7 @@ def test_workspace_and_provider_namespaces_are_independent(database: URL) -> Non
         def attempt(workspace: str, provider: str, owner: str, key: str) -> Result:
             intake = Intake(
                 Postgres(engine, workspace).transaction,
-                ReceiptChecks(extract_receipt, EXTRACTOR_VERSION, provider),
+                ReceiptChecks(extract_current_receipt, EXTRACTOR_VERSION, provider),
             )
             result, created = intake.submit(
                 Registration(owner, FIELDS["event_id"], FIELDS["ticket_category"]),
@@ -151,7 +154,13 @@ def test_missing_and_ambiguous_references_make_no_claim(client: TestClient, data
         for response in (missing, ambiguous):
             assert response.status_code == 201
             assert response.json()["fields"]["reference"] is None
-            assert [check["code"] for check in response.json()["checks"]] == ["missing_field"]
+        assert [check["code"] for check in missing.json()["checks"]] == ["missing_field"]
+        assert [check["code"] for check in ambiguous.json()["checks"]] == [
+            "missing_field",
+            "missing_field",
+            "missing_field",
+            "ambiguous_payment_context",
+        ]
         assert count_claims(engine) == previous_count
     finally:
         engine.dispose()

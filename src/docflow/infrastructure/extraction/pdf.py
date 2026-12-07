@@ -30,6 +30,17 @@ REFERENCE = re.compile(
 )
 
 
+ALTERNATE_LABELS = {
+    "paid total": "Amount paid:",
+    "payment currency": "Currency:",
+    "transaction reference": "Payment reference:",
+}
+ALTERNATE_LABEL = re.compile(
+    r"^(paid[ \t]+total|payment[ \t]+currency|transaction[ \t]+reference)[ \t]*:",
+    re.IGNORECASE | re.ASCII,
+)
+
+
 def page_text(pdf: bytes) -> Iterator[str]:
     if len(pdf) > MAX_RECEIPT_BYTES:
         raise ReceiptLimitExceeded("The receipt exceeds 5 MB.")
@@ -75,6 +86,20 @@ def payment_line(excerpt: str) -> tuple[int | None, set[str], str | None]:
     if reference := REFERENCE.fullmatch(excerpt):
         return None, set(), reference[1]
     return None, set(), None
+
+
+def payment_values(line: str) -> dict[EvidenceField, set[int | str]]:
+    if len(line) > MAX_EXCERPT_CHARACTERS:
+        return {}
+    if label := ALTERNATE_LABEL.match(line):
+        normalized_label = " ".join(label[1].lower().split())
+        line = ALTERNATE_LABELS[normalized_label] + line[label.end() :]
+    amount, currencies, reference = payment_line(line)
+    return {
+        "amount_minor": set() if amount is None else {amount},
+        "currency": set(currencies),
+        "reference": set() if reference is None else {reference},
+    }
 
 
 def extract_pages(pages: Iterable[str]) -> Receipt:

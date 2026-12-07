@@ -1,5 +1,6 @@
 import asyncio
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated, Protocol
 
@@ -7,26 +8,19 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from docflow.application.submissions import MAX_RECEIPT_PAGES, ReceiptExtraction
 from docflow.domain.registration import Evidence, EvidenceField, Finding, Receipt
+from docflow.infrastructure.extraction.current_payment import select_current_payment
 from docflow.infrastructure.extraction.pdf import (
     MAX_EXCERPT_CHARACTERS,
     SUPPORTED_CURRENCIES,
     extract_pages,
     page_text,
-    payment_line,
+    payment_values,
 )
 
-FALLBACK_EXTRACTOR_VERSION = 2
+FALLBACK_EXTRACTOR_VERSION = 4
+LEGACY_FALLBACK_EXTRACTOR_VERSION = 2
 PROVIDER_PAGE_CHARACTERS = 4_000
 FIELDS: tuple[EvidenceField, ...] = ("amount_minor", "currency", "reference")
-ALTERNATE_LABELS = {
-    "paid total": "Amount paid:",
-    "payment currency": "Currency:",
-    "transaction reference": "Payment reference:",
-}
-ALTERNATE_LABEL = re.compile(
-    r"^(paid[ \t]+total|payment[ \t]+currency|transaction[ \t]+reference)[ \t]*:",
-    re.IGNORECASE | re.ASCII,
-)
 HISTORICAL_PAYMENT = re.compile(
     r"\b(?:(?:past|prior|previous|historical)\s+(?:payments?|transactions?)"
     r"|(?:payment|transaction)\s+history)\b",
@@ -78,31 +72,31 @@ class FallbackResponse(StrictObject):
     reference: TextCandidate | None
 
 
-def _payment_values(line: str) -> dict[EvidenceField, set[int | str]]:
-    if len(line) > MAX_EXCERPT_CHARACTERS:
-        return {}
-    if label := ALTERNATE_LABEL.match(line):
-        normalized_label = " ".join(label[1].lower().split())
-        line = ALTERNATE_LABELS[normalized_label] + line[label.end() :]
-    amount, currencies, reference = payment_line(line)
-    return {
-        "amount_minor": set() if amount is None else {amount},
-        "currency": set(currencies),
-        "reference": set() if reference is None else {reference},
-    }
-
-
 def _ambiguous_context(pages: tuple[str, ...]) -> bool:
     observed: dict[EvidenceField, set[int | str]] = {field: set() for field in FIELDS}
     for text in pages:
         if HISTORICAL_PAYMENT.search(text):
             return True
         for line in text.splitlines():
-            for field, values in _payment_values(line.strip(" \t")).items():
+            for field, values in payment_values(line.strip(" \t")).items():
                 observed[field].update(values)
                 if len(observed[field]) > 1:
                     return True
     return False
+
+
+def legacy_payment_context(pages: tuple[str, ...]) -> tuple[ReceiptExtraction, tuple[str, ...]]:
+    """Keep the M3.3 comparison reproducible with its original guard and parser."""
+    receipt = extract_pages(pages)
+    if receipt.readable and _ambiguous_context(pages):
+        return (
+            ReceiptExtraction(
+                Receipt(None, None, None, {}, readable=True),
+                (Finding("ambiguous_payment_context"),),
+            ),
+            (),
+        )
+    return ReceiptExtraction(receipt), pages
 
 
 def _bounded_text(text: str) -> str:
@@ -122,7 +116,7 @@ def _supported_evidence(
     if quote.page > len(pages):
         return None
     page = pages[quote.page - 1]
-    values = _payment_values(quote.snippet)
+    values = payment_values(quote.snippet)
     if values.get(field) != {value}:
         return None
     if not any(quote.snippet == line.strip(" \t") for line in page.text.splitlines()):
@@ -159,6 +153,9 @@ def _recover(
 class ReceiptFallback:
     provider: ExtractionProvider
     timeout_seconds: float = 1.0
+    prepare: Callable[[tuple[str, ...]], tuple[ReceiptExtraction, tuple[str, ...]]] = (
+        select_current_payment
+    )
 
     async def _request(self, pages: tuple[ReceiptPage, ...]) -> object:
         schema = FallbackResponse.model_json_schema()
@@ -169,17 +166,12 @@ class ReceiptFallback:
         return response
 
     def __call__(self, pdf: bytes) -> ReceiptExtraction:
-        text = tuple(page_text(pdf))
-        receipt = extract_pages(text)
-        if not receipt.readable:
-            return ReceiptExtraction(receipt)
-        if _ambiguous_context(text):
-            return ReceiptExtraction(
-                Receipt(None, None, None, {}, readable=True),
-                (Finding("ambiguous_payment_context"),),
-            )
+        extraction, text = self.prepare(tuple(page_text(pdf)))
+        receipt = extraction.receipt
+        if extraction.findings or not receipt.readable:
+            return extraction
         if all(field in receipt.evidence for field in FIELDS):
-            return ReceiptExtraction(receipt)
+            return extraction
 
         pages = tuple(ReceiptPage(i, _bounded_text(page)) for i, page in enumerate(text, 1))
         if not any(page.text.strip() for page in pages):

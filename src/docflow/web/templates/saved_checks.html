@@ -22,7 +22,7 @@
       {% elif check.code == "currency_mismatch" %}<li>The receipt currency differs from the registration currency.</li>
       {% elif check.code == "reused_reference" %}<li>This payment reference also appears on a receipt for a different registration.</li>
       {% elif check.code == "unreadable_document" %}<li>No readable text was found in this PDF.</li>
-      {% elif check.code == "ambiguous_payment_context" %}<li>The receipt contains conflicting or historical payment details.</li>
+      {% elif check.code == "ambiguous_payment_context" %}<li>DocFlow could not identify a single current payment from this receipt.</li>
       {% elif check.code == "extraction_fallback_failed" %}<li>The optional receipt extraction could not complete successfully.</li>
       {% endif %}
     {% endfor %}

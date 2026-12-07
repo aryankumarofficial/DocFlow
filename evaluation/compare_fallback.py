@@ -1,4 +1,4 @@
-"""Run the frozen M3.1 held-out comparison for the M3.2 fallback."""
+"""Run the M3.3 or M3.4 comparison on the frozen M3.1 held-out split."""
 
 import argparse
 import json
@@ -7,8 +7,21 @@ from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
 
+from docflow.application.submissions import ReceiptExtraction
 from docflow.domain.registration import EvidenceField
-from docflow.infrastructure.extraction.fallback import FALLBACK_EXTRACTOR_VERSION, ReceiptFallback
+from docflow.infrastructure.extraction.current_payment import (
+    EXTRACTOR_VERSION as CURRENT_EXTRACTOR_VERSION,
+)
+from docflow.infrastructure.extraction.current_payment import (
+    extract_current_receipt,
+    select_current_payment,
+)
+from docflow.infrastructure.extraction.fallback import (
+    FALLBACK_EXTRACTOR_VERSION,
+    LEGACY_FALLBACK_EXTRACTOR_VERSION,
+    ReceiptFallback,
+    legacy_payment_context,
+)
 from docflow.infrastructure.extraction.pdf import EXTRACTOR_VERSION, extract_receipt
 from evaluation.baseline import dataset_bytes, describe, outcome, rate
 from evaluation.dataset import CASES, DATASET_SHA256, DATASET_VERSION, FEE, FIELDS, SPLITS, Case
@@ -53,16 +66,19 @@ ARMS = (
 )
 
 
-def compare(case: Case, pdf: bytes) -> Comparison:
+def compare(case: Case, pdf: bytes, *, current_payment: bool = False) -> Comparison:
     abstaining_provider = MockProvider(abstain=True)
     mock_provider = MockProvider()
-    receipt = extract_receipt(pdf)
-    abstain = ReceiptFallback(abstaining_provider)(pdf)
-    mock = ReceiptFallback(mock_provider)(pdf)
+    prepare = select_current_payment if current_payment else legacy_payment_context
+    rules = (
+        extract_current_receipt(pdf) if current_payment else ReceiptExtraction(extract_receipt(pdf))
+    )
+    abstain = ReceiptFallback(abstaining_provider, prepare=prepare)(pdf)
+    mock = ReceiptFallback(mock_provider, prepare=prepare)(pdf)
     pages = page_texts(pdf)
     return Comparison(
         case,
-        Run(score_receipt(case, pages, receipt), 0),
+        Run(score_receipt(case, pages, rules.receipt, rules.findings), 0),
         Run(
             score_receipt(case, pages, abstain.receipt, abstain.findings),
             abstaining_provider.calls,
@@ -93,7 +109,7 @@ def report(comparisons: list[Comparison], digest: str) -> str:
         f"{total} held-out billing statements, each checked in isolation against"
         f" `{FEE.currency} {FEE.amount_minor}` in minor units.",
         f"Rules-only extractor version `{EXTRACTOR_VERSION}`, opt-in version"
-        f" `{FALLBACK_EXTRACTOR_VERSION}`, pypdf `{version('pypdf')}`.",
+        f" `{LEGACY_FALLBACK_EXTRACTOR_VERSION}`, pypdf `{version('pypdf')}`.",
         "",
         "The abstaining provider returns three null candidates. Both opt-in arms run the"
         " same context guard. Rules-only → abstaining isolates the guard. Abstaining → mock"
@@ -241,6 +257,116 @@ def report(comparisons: list[Comparison], digest: str) -> str:
     return "\n".join(lines)
 
 
+def report_current(before: list[Comparison], after: list[Comparison], digest: str) -> str:
+    total = len(after)
+    lines = [
+        "# M3.4 frozen current-payment comparison",
+        "",
+        f"Dataset `{DATASET_VERSION}`, manifest SHA-256 `{digest}`.",
+        f"All {total} held-out PDFs use the original `{FEE.currency} {FEE.amount_minor}` fee"
+        f" in minor units and pypdf `{version('pypdf')}`.",
+        f"Rules-only extractor version `{CURRENT_EXTRACTOR_VERSION}`,"
+        f" opt-in version `{FALLBACK_EXTRACTOR_VERSION}`.",
+        "The same current-payment guard runs in all three paths.",
+        "The optional provider is off by default.",
+        "The comparison uses the original M3.3 abstaining and deterministic mock providers.",
+        "See the [M3.3 snapshot](M3.3-COMPARISON.md) for prior results and evidence definitions.",
+        "",
+        "| Path | False passes / expected reviews | Newly unnecessary reviews |"
+        " All unnecessary reviews / expected passes | Manual review / PDFs |"
+        " Exact outcome / PDFs | Exact findings / PDFs | Provider calls |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for index, (_, name) in enumerate(ARMS):
+        old = [row.runs()[index] for row in before]
+        new = [row.runs()[index] for row in after]
+        expected = [row.case.findings for row in after]
+        results = list(zip(expected, old, new, strict=True))
+        false_passes = sum(bool(gold) and not run.observation.findings for gold, _, run in results)
+        needless = sum(not gold and bool(run.observation.findings) for gold, _, run in results)
+        newly_needless = sum(
+            not gold and not previous.observation.findings and bool(run.observation.findings)
+            for gold, previous, run in results
+        )
+        reviews = sum(bool(run.observation.findings) for run in new)
+        agreements = sum(bool(gold) == bool(run.observation.findings) for gold, _, run in results)
+        exact = sum(sorted(gold) == sorted(run.observation.findings) for gold, _, run in results)
+        expected_review = sum(map(bool, expected))
+        lines.append(
+            f"| {name} | {false_passes}/{expected_review} | {newly_needless}"
+            f" | {needless}/{total - expected_review} | {reviews}/{total} | {agreements}/{total}"
+            f" | {exact}/{total} | {sum(run.provider_calls for run in new)}"
+            f" (was {sum(run.provider_calls for run in old)}) |"
+        )
+
+    lines += [
+        "",
+        f"The guard triggered on {sum(row.guard_triggered for row in after)}/{total} PDFs"
+        f" (was {sum(row.guard_triggered for row in before)}/{total})."
+        f" The mock recovered {sum(len(row.recovered) for row in after)} fields.",
+        "",
+        "| Path | Amount exact / PDFs | Currency exact / PDFs | Reference exact / PDFs |"
+        " Evidence supports value / emitted |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for index, (_, name) in enumerate(ARMS):
+        scores = [row.runs()[index].observation.fields for row in after]
+        exact_matches = [f"{sum(row[field].exact for row in scores)}/{total}" for field in FIELDS]
+        emitted = [score for row in scores for score in row.values() if score.observed is not None]
+        support = f"{sum(score.evidence_supports for score in emitted)}/{len(emitted)}"
+        lines.append("| " + " | ".join([name, *exact_matches, support]) + " |")
+
+    lines.extend(
+        [
+            "",
+            "| PDF | Expected | M3.3 rules-only | M3.4 rules-only | M3.4 abstaining | M3.4 mock |",
+            "|---|---|---|---|---|---|",
+        ]
+    )
+    for previous, current in zip(before, after, strict=True):
+        cells = [
+            f"`{current.case.id}`",
+            describe(current.case.findings),
+            describe(previous.rules.observation.findings),
+            *(describe(run.observation.findings) for run in current.runs()),
+        ]
+        lines.append("| " + " | ".join(cells) + " |")
+
+    lines += [
+        "",
+        "## Value and evidence changes",
+        "",
+        "| PDF | Field | Path | M3.3 | M3.4 |",
+        "|---|---|---|---|---|",
+    ]
+    for previous, current in zip(before, after, strict=True):
+        for field in FIELDS:
+            changes: dict[tuple[FieldScore, FieldScore], list[str]] = {}
+            for (_, name), old_run, new_run in zip(
+                ARMS, previous.runs(), current.runs(), strict=True
+            ):
+                old_score = old_run.observation.fields[field]
+                new_score = new_run.observation.fields[field]
+                if old_score != new_score:
+                    changes.setdefault((old_score, new_score), []).append(name)
+            for (old_score, new_score), paths in changes.items():
+                names = "All three" if len(paths) == len(ARMS) else ", ".join(paths)
+                old_cell = field_cell(old_score).replace("|", r"\|")
+                new_cell = field_cell(new_score).replace("|", r"\|")
+                lines.append(
+                    f"| `{current.case.id}` | `{field}` | {names} | {old_cell} | {new_cell} |"
+                )
+
+    lines += [
+        "",
+        "This evaluation covers one synthetic statement layout, text-layer evidence and one fee."
+        " Each receipt was scored independently. Reference reuse, saved results and replacement"
+        " uploads are covered by application tests. Provider counts are local mock invocations.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def observations(row: Comparison) -> dict[str, object]:
     return {
         "expected_outcome": outcome(row.case.findings),
@@ -266,22 +392,29 @@ def observations(row: Comparison) -> dict[str, object]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", required=True, type=Path)
-    output: Path = parser.parse_args().output_dir
+    parser.add_argument("--current-payment", action="store_true", help="evaluate the M3.4 paths")
+    args = parser.parse_args()
+    output: Path = args.output_dir
 
     generated = [(case, case.pdf()) for case in CASES]
     digest = sha256(dataset_bytes(generated)).hexdigest()
     if digest != DATASET_SHA256:
         parser.error(f"frozen dataset digest changed: expected {DATASET_SHA256}, got {digest}")
 
-    comparisons = [
-        compare(case, pdf) for case, pdf in generated if case.family in SPLITS["held-out"]
-    ]
+    held_out = [(case, pdf) for case, pdf in generated if case.family in SPLITS["held-out"]]
+    baseline = [compare(case, pdf) for case, pdf in held_out]
+    if args.current_payment:
+        comparisons = [compare(case, pdf, current_payment=True) for case, pdf in held_out]
+        markdown = report_current(baseline, comparisons, digest)
+    else:
+        comparisons = baseline
+        markdown = report(baseline, digest)
     output.mkdir(parents=True, exist_ok=True)
     (output / "observations.json").write_text(
         json.dumps({row.case.id: observations(row) for row in comparisons}, indent=2) + "\n",
         encoding="utf-8",
     )
-    (output / "report.md").write_text(report(comparisons, digest), encoding="utf-8")
+    (output / "report.md").write_text(markdown, encoding="utf-8")
 
 
 if __name__ == "__main__":

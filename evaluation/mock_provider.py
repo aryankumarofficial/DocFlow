@@ -3,13 +3,13 @@
 from dataclasses import asdict, dataclass
 
 from docflow.domain.registration import Evidence, EvidenceField
-from docflow.infrastructure.extraction.fallback import (
+from docflow.infrastructure.extraction.fallback import FIELDS, ReceiptPage
+from docflow.infrastructure.extraction.pdf import (
     ALTERNATE_LABEL,
     ALTERNATE_LABELS,
-    FIELDS,
-    ReceiptPage,
+    MAX_EXCERPT_CHARACTERS,
+    payment_line,
 )
-from docflow.infrastructure.extraction.pdf import MAX_EXCERPT_CHARACTERS, payment_line
 
 
 @dataclass

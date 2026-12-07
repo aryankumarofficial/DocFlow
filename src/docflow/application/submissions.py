@@ -99,10 +99,9 @@ class ReceiptExtraction:
 
 @dataclass(frozen=True)
 class ReceiptChecks:
-    extract: Callable[[bytes], Receipt]
+    extract: Callable[[bytes], ReceiptExtraction]
     extractor_version: int
     provider_namespace: str
-    extract_with_fallback: Callable[[bytes], ReceiptExtraction] | None = None
 
     def check_and_save(
         self,
@@ -112,11 +111,7 @@ class ReceiptChecks:
         fee: Fee,
         pdf: bytes,
     ) -> Result:
-        extraction = (
-            self.extract_with_fallback(pdf)
-            if self.extract_with_fallback is not None
-            else ReceiptExtraction(self.extract(pdf))
-        )
+        extraction = self.extract(pdf)
         receipt = extraction.receipt
         findings = check_receipt(fee, receipt) + extraction.findings
         if receipt.reference is not None and not store.claim_reference(

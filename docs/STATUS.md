@@ -1,25 +1,31 @@
 # Current status
 
-**2026-12-07 · M3.3 held-out mock comparison · Local diff review**
+**2026-12-08 · M3.4 current-payment review routing · Draft PR review**
 
-Branch `m3.3-fallback-comparison` starts at `07a2ce17ea4e27d61ca11689a72144bbaebabe24`, the merge commit for PR #6 on `main`. The M3.1 report reproduced byte for byte. The comparison verifies the original manifest digest and runs the same eight synthetic billing statements through rules-only, M3.2 with an abstaining provider, and M3.2 with a deterministic text-only provider. [Frozen baseline](M3.1-BASELINE.md) · [Per-case comparison](M3.3-COMPARISON.md)
+Branch `m3.4-current-payment` starts at `dd9a36d3a9ca5ee174984f36e933179cc60da36d` on `main`, the merge commit for PR #7. Initial and replacement uploads now verify that amount, currency, and reference evidence comes from a single current payment record. Competing records or unresolved historical context produce `ambiguous_payment_context` and withhold the payment fields and evidence. A clearly identified current record can still pass when history is present. Saved results and replays keep their original values and extractor version. New uploads with a supported current reference still use the existing fee and reference reuse checks.
 
-The context guard triggered on **0/8** cases. The mock made **5 calls** and recovered **0 fields**. All three paths gave identical field values, evidence, outcomes, and reason codes. Amount, currency, and reference exact match stayed at **3/8**, **5/8**, and **3/8**. Of 13 non-null predictions, 4 were incorrect and 8 had evidence that supported the value in context. Manual review stayed at **5/8**, outcome agreement at **4/8**, and finding agreement at **1/8**. No case regressed relative to rules-only.
+Development used fresh synthetic receipts for competing records, amount and reference split across records, historical context with and without a clear current payment, and clean receipts. The deterministic path is extractor version 3 and the opt-in path is version 4. Fallback is off by default. M3 remains open.
 
-Both `statement-multiple-records` and `statement-historical-record` still incorrectly pass in every path with zero provider calls. The guard misses the pipe-delimited competing record in the first case and the `Previous period (historical)` heading and pipe-delimited current record in the second. Both retain three populated baseline fields, which bypasses the provider. `statement-settled` and `statement-label-value-table` still route to review even though the labels call for them to pass.
+## Frozen comparison
+
+[The M3.4 report](M3.4-COMPARISON.md) compares all three paths with the [M3.3 snapshot](M3.3-COMPARISON.md) using the original manifest SHA-256 `cbebaf9ab0a992207b6670094d3d6872f584a8622d5b13054cbfe0a83f97fb8f`.
+
+- The two previous false passes, `statement-multiple-records` and `statement-historical-record`, now route to review. All paths have **0/5 false passes**, **0 newly unnecessary reviews**, and **6/8 outcome agreement**. Manual review rises from 5/8 to 7/8. `statement-settled` and `statement-label-value-table` still return review against an expected pass. Finding agreement stays at 1/8.
+- The guard triggers on **4/8** PDFs. Each opt-in path makes **3** calls, down from 5. The mock recovers **0** fields. All paths return the same values, evidence, and findings.
+- The guard removes seven excerpts. Five were unsupported in context. The guard also withholds the supported INR excerpt from `statement-multiple-records` because it cannot select a single payment. It withholds the supported reference from `statement-eur-payment` because the rules cannot link it to the pipe-delimited amount row. Supported evidence changes from **8/13** emissions to **6/6**. Amount, currency, and reference exact match change from **3/8, 5/8, 3/8** to **4/8, 3/8, 3/8**.
 
 ## Local verification
 
-Linux with uv 0.13.9, Python 3.12.14, pypdf 6.21.4, disposable PostgreSQL 17.9, and Chromium 156.0.8078.79. Commands ran from the repository root with `UV_CACHE_DIR=/tmp/docflow-uv-cache`.
+Linux, uv 0.13.9, Python 3.12.14, pypdf 6.21.4, disposable PostgreSQL 17.9, and Chromium 156.0.8078.79. Commands ran from the repository root with `UV_CACHE_DIR=/tmp/docflow-uv-cache`.
 
 | Command | Outcome |
 |---|---|
-| `uv run --locked python -m evaluation.baseline --output-dir /tmp/docflow-m3.1` and `cmp docs/M3.1-BASELINE.md /tmp/docflow-m3.1/report.md` | Frozen digest verified and baseline report reproduced byte for byte. |
-| `uv run --locked python -m evaluation.compare_fallback --output-dir /tmp/docflow-m3.3` | Frozen digest verified. Repeat runs produced byte-identical Markdown and JSON. |
-| `uv run --locked pytest tests/unit/test_evaluation.py tests/unit/test_fallback_comparison.py tests/unit/test_extraction_fallback.py` | 43 passed, 0 skipped. |
-| `TEST_DATABASE_URL=postgresql+psycopg://docflow:docflow@127.0.0.1:55432/docflow_test CHROMIUM_EXECUTABLE=/usr/bin/chromium uv run --locked pytest` | 103 passed, 0 skipped, including PostgreSQL and Chromium. |
+| `uv run --locked python -m evaluation.baseline --output-dir /tmp/docflow-m34-baseline` | Original dataset digest verified and [M3.1 baseline](M3.1-BASELINE.md) reproduced byte for byte. |
+| `uv run --locked python -m evaluation.compare_fallback --output-dir /tmp/docflow-m34-previous` | [M3.3 snapshot](M3.3-COMPARISON.md) reproduced byte for byte. |
+| `uv run --locked python -m evaluation.compare_fallback --current-payment --output-dir /tmp/docflow-m34-current` | Original digest verified. Repeat runs reproduced the M3.4 report and observations JSON byte for byte. |
+| `TEST_DATABASE_URL=postgresql+psycopg://docflow:docflow@127.0.0.1:55432/docflow_test CHROMIUM_EXECUTABLE=/usr/bin/chromium uv run --locked pytest` | 120 passed, 0 skipped, including PostgreSQL and Chromium. |
 | `uv run --locked ruff check .`, `uv run --locked ruff format --check .`, `uv run --locked mypy`, `uv run --locked mypy src migrations tests evaluation`, and `git diff --check` | Passed. |
 
-The mock comparison measures adapter calls, guard coverage, accepted evidence, and deterministic checks on eight PDFs from one frozen synthetic text layout and one fixed fee. The mock uses the application's alternate label grammar and the text sent to the adapter. Its results cannot establish hosted-model accuracy, generalization, safety, latency, or cost. OCR, cross-submission reuse, persistence, and human review are outside the comparison. Production fallback remains off by default, hosted CI has not run for this local diff, and M3 remains open.
+The frozen run measures deterministic behavior on eight synthetic text PDFs from one layout and one fee. Record detection depends on recognized labels, headings and separators present in the extracted text. Hosted evaluation remains open.
 
-**Next task** After local diff review, design and test context handling for competing and historical records using new development fixtures, then rerun the frozen comparison.
+**Next task** Review the draft PR, including the evidence losses in the frozen comparison.
