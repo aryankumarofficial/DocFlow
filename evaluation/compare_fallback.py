@@ -9,15 +9,7 @@ from pathlib import Path
 
 from docflow.application.submissions import ReceiptExtraction
 from docflow.domain.registration import EvidenceField
-from docflow.infrastructure.extraction.current_payment import (
-    EXTRACTOR_VERSION as CURRENT_EXTRACTOR_VERSION,
-)
-from docflow.infrastructure.extraction.current_payment import (
-    extract_current_receipt,
-    select_current_payment,
-)
 from docflow.infrastructure.extraction.fallback import (
-    FALLBACK_EXTRACTOR_VERSION,
     LEGACY_FALLBACK_EXTRACTOR_VERSION,
     ReceiptFallback,
     legacy_payment_context,
@@ -25,6 +17,10 @@ from docflow.infrastructure.extraction.fallback import (
 from docflow.infrastructure.extraction.pdf import EXTRACTOR_VERSION, extract_receipt
 from evaluation.baseline import dataset_bytes, describe, outcome, rate
 from evaluation.dataset import CASES, DATASET_SHA256, DATASET_VERSION, FEE, FIELDS, SPLITS, Case
+from evaluation.m34_current_payment import (
+    EXTRACTOR_VERSION as CURRENT_EXTRACTOR_VERSION,
+)
+from evaluation.m34_current_payment import extract_current_receipt, select_current_payment
 from evaluation.mock_provider import MockProvider
 from evaluation.scoring import FieldScore, Observation, page_texts, score_receipt
 
@@ -265,8 +261,7 @@ def report_current(before: list[Comparison], after: list[Comparison], digest: st
         f"Dataset `{DATASET_VERSION}`, manifest SHA-256 `{digest}`.",
         f"All {total} held-out PDFs use the original `{FEE.currency} {FEE.amount_minor}` fee"
         f" in minor units and pypdf `{version('pypdf')}`.",
-        f"Rules-only extractor version `{CURRENT_EXTRACTOR_VERSION}`,"
-        f" opt-in version `{FALLBACK_EXTRACTOR_VERSION}`.",
+        f"Rules-only extractor version `{CURRENT_EXTRACTOR_VERSION}`, opt-in version `4`.",
         "The same current-payment guard runs in all three paths.",
         "The optional provider is off by default.",
         "The comparison uses the original M3.3 abstaining and deterministic mock providers.",

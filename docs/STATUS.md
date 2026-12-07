@@ -1,31 +1,43 @@
 # Current status
 
-**2026-12-08 · M3.5 deterministic guard validation · Draft PR review**
+**2026-12-08 · M3.6 current-payment selection · Draft PR review**
 
-Branch `m3.5-layout-validation` starts at `a15bf3b6ef82ada868f2379ce74e07d9f22e5c43` on `main`, the merge commit for PR #8. M3 remains open. M3.5 froze eight new synthetic PDFs and their current-payment labels, page excerpts, and review outcomes before the first extraction run. The evaluation used default extractor version 3 with fallback disabled.
+Branch `m3.6-current-payment-selection` starts at `8867cfb83d4232e7c96ff430d6bbc468937bada7` on `main`, the merge commit for PR #9. M3 remains open. The default extractor is version 5. The opt-in extractor is version 6 and fallback remains off by default.
 
-## Results
+Initial and replacement uploads now count headed competing entries even when those entries have unfamiliar or missing fields. The selector recognizes superseded copies and scopes extraction to one unambiguous current record. Explicitly current or applied entries can supply supported bracketed amount and trace lines with original page evidence. Unresolved selections produce `ambiguous_payment_context` with empty fields and evidence and leave their references unclaimed. Both upload paths verify that an incomplete competitor returns no fields and leaves its reference unclaimed. They also verify that a current INR 349.00 payment with a superseded INR 499.00 copy produces `amount_mismatch`, with the current reference saved and subject to reuse checks. Saved reads and replays return the original results.
 
-The [per-layout report](M3.5-GUARD-VALIDATION.md) gives the denominators, field results, and outcomes. The new layouts produced **2/4 false passes**, **1/4 unnecessary reviews**, and field exact match of **5/8 amount, 6/8 currency, and 5/8 reference**. All 18 emitted excerpts appeared on their stated pages and **12/18** supported the current-payment field in context.
+## Frozen regressions
 
-- **Cashier counterfoils** had 0/2 false passes and 1/2 unnecessary reviews. The guard rejected the split stubs and the EUR case went to review for a currency mismatch. The archived and current sections were explicit in `counterfoil-with-archive`, but the current stub's bracketed labels yielded no recognized payment block. The guard withheld all three fields.
-- **Remittance advice** had 2/2 false passes and 0/2 unnecessary reviews. `advice-competing-items` passed on the first candidate because the second used different labels. `advice-short-with-file-copy` passed on a superseded INR 499.00 file copy while the applied item showed INR 349.00. In that case the currency matched by value, but the excerpt still came from the superseded record.
-- **Billing statement regression** matched every recorded M3.4 rules-only observation, including 0/5 false passes, 2/3 unnecessary reviews, and 6/6 supported field emissions.
+| Frozen cohort | False passes before → after | Unnecessary reviews before → after | Supported evidence before → after |
+|---|---:|---:|---:|
+| M3.5 remittance advice | 2/2 → 0/2 | 0/2 → 0/2 | 6/12 → 9/9 |
+| M3.5 cashier counterfoil | 0/2 → 0/2 | 1/2 → 0/2 | 6/6 → 9/9 |
+| M3.4 billing statements | 0/5 → 0/5 | 2/3 → 2/3 | 6/6 → 6/6 |
+
+- `advice-competing-items` goes to review for ambiguous context with all three fields withheld.
+- `advice-short-with-file-copy` goes to review for `amount_mismatch`. The selected page 2 entry reports INR 349.00 and reference `Rem-0959`. The superseded copy showed INR 499.00.
+- `counterfoil-with-archive` passes using the current stub's INR 499.00 and reference `000952`.
+- Across the eight M3.5 PDFs, amount, currency and reference each matched 8/8 frozen labels. All 18 emitted excerpts appeared on their stated pages and supported the current-payment fields. No previously supported evidence was lost. Six unsupported emissions were dropped or replaced, including the matching currency from the superseded file copy.
+- All eight billing statement observations matched M3.4, including field values, evidence, and findings. A separate local opt-in check also matched the original abstaining and mock billing observations and provider-call counts. The local mock received zero calls on the eight M3.5 PDFs.
 
 ## Reproduction and verification
 
 From the repository root:
 
 ```sh
-uv run --locked python -m evaluation.validate_guard --output-dir /tmp/docflow-m3.5
+uv run --locked python -m evaluation.validate_guard --m3.6 --output-dir /tmp/docflow-m3.6
+TEST_DATABASE_URL=postgresql+psycopg://docflow:docflow@127.0.0.1:55432/docflow_test CHROMIUM_EXECUTABLE=/usr/bin/chromium uv run --locked pytest
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked mypy
+uv run --locked mypy src migrations tests evaluation
+git diff --check
 ```
 
-The runner verifies both frozen manifests and produces the eight new PDFs, `labels.json`, `observations.json`, and `report.md`. Two runs produced identical files. The original fixtures and reports are unchanged. The M3.1, M3.3, and M3.4 commands reproduced all three prior reports byte for byte.
+All 137 tests passed with zero skips on disposable PostgreSQL 17.9 and Chromium 156. Ruff lint and format, both mypy checks, and `git diff --check` passed.
 
-`TEST_DATABASE_URL=postgresql+psycopg://docflow:docflow@127.0.0.1:55432/docflow_test CHROMIUM_EXECUTABLE=/usr/bin/chromium uv run --locked pytest` passed all 122 tests with zero skips on disposable PostgreSQL 17.9 and Chromium 156. Ruff lint and format, `uv run --locked mypy`, `uv run --locked mypy src migrations tests evaluation`, and `git diff --check` passed.
+The regression runner verifies both frozen manifest digests and writes the PDFs, labels, observations and a Markdown report. The M3.1, M3.3, M3.4 and M3.5 reports reproduced byte for byte.
 
-The new sample contains four cases per layout, one fee, and synthetic text layers. Exact field matches include nulls. The evaluation measures independent submissions, with application tests covering reference reuse and saved attempts.
+The sample covers 16 synthetic text-layer PDFs with one INR fee. The explicit heading and bracket grammars cover a limited set of layouts. Two expected passes in the billing statements still go to review, including a pipe-delimited payment and a split label-value table. OCR, arbitrary layouts, and hosted-provider behavior remain unmeasured. Hosted evaluation is deferred.
 
-**Hosted comparison recommendation** Defer a hosted comparison of the current fallback. A local opt-in mock check made zero provider calls on all three outcome failures. Both false passes already had evidence for all three fields, and the unnecessary review returned a guard finding before fallback could run. Revisit a hosted comparison after addressing current-payment selection.
-
-**Next fix** Improve current-payment selection using fresh development fixtures for competing entries, superseded records, and explicit current sections with unfamiliar labels. Keep the frozen M3.5 cases for regression scoring.
+**Next step** Review the draft PR and its verification results.

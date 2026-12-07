@@ -1,5 +1,5 @@
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from io import BytesIO
 
 from pypdf import PdfReader
@@ -102,7 +102,10 @@ def payment_values(line: str) -> dict[EvidenceField, set[int | str]]:
     }
 
 
-def extract_pages(pages: Iterable[str]) -> Receipt:
+def extract_pages(
+    pages: Iterable[str],
+    parse_line: Callable[[str], tuple[int | None, set[str], str | None]] = payment_line,
+) -> Receipt:
     amounts: dict[int, Evidence] = {}
     currencies: dict[str, Evidence] = {}
     references: dict[str, Evidence] = {}
@@ -114,7 +117,7 @@ def extract_pages(pages: Iterable[str]) -> Receipt:
             if len(excerpt) > MAX_EXCERPT_CHARACTERS:
                 continue
             evidence = Evidence(page, excerpt)
-            minor, codes, reference = payment_line(excerpt)
+            minor, codes, reference = parse_line(excerpt)
             if minor is not None:
                 amounts.setdefault(minor, evidence)
             for code in codes:

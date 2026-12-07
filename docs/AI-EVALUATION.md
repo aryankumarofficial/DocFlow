@@ -39,7 +39,15 @@ After development, rerun the held-out comparison with `uv run --locked python -m
 
 ## M3.5 deterministic guard validation
 
-Run `uv run --locked python -m evaluation.validate_guard --output-dir /tmp/docflow-m3.5` from the repository root. The runner verifies the frozen M3.5 and original M3.1 manifest digests before scoring. It writes the eight new PDFs, `labels.json`, `observations.json`, and a [per-layout report](M3.5-GUARD-VALIDATION.md). The cashier counterfoil and remittance advice cases cover clear current payments, history, unresolved or split items, and a non-INR payment. The eight original billing statements run as a separate regression cohort. Each PDF uses the normal default version 3 extractor and the same independent fee check.
+Run `uv run --locked python -m evaluation.validate_guard --output-dir /tmp/docflow-m3.5` from the repository root. The runner verifies the frozen M3.5 and original M3.1 manifest digests before scoring. It writes the eight new PDFs, `labels.json`, `observations.json`, and a [per-layout report](M3.5-GUARD-VALIDATION.md). The cashier counterfoil and remittance advice cases cover clear current payments, history, unresolved or split items, and a non-INR payment. The eight original billing statements run as a separate regression cohort. Each PDF uses the archived version 3 selector and the same independent fee check.
+
+## M3.6 competing and superseded records
+
+The default extractor is version 5 and the opt-in extractor is version 6. The same selector runs on initial and replacement uploads. Explicit item, entry, and record headings can identify competing entries even when a competitor has missing values. Bracketed payment cues can also establish a potential record. A superseded copy is historical. An explicitly current or applied record can supply bracketed amounts and trace references when the whole line matches the supported label and value grammar. These excerpts retain the original page and line and use the same value and length rules as standard fields.
+
+When competing records or conflicting values prevent selection of one current record, the upload goes to review with no field evidence or reference claim. A selected current record can supply a supported short amount, which the existing fee check compares against the trusted fee. Optional recovery remains disabled by default. When enabled, it retains its existing evidence rules and can use only eligible text from the selected current record.
+
+Run `uv run --locked python -m evaluation.validate_guard --m3.6 --output-dir /tmp/docflow-m3.6` to score version 5 on both frozen cohorts against their original manifests. The M3.4 and M3.5 commands still reproduce the version 3 reports.
 
 ## Release evidence
 Separate data by layout/source template to avoid overly similar training/development and test examples. Hold out a layout for the AI comparison; include ambiguous values, missing fields, non-INR, and simulated provider failures. Report denominator, field exact match, incorrect non-null extraction rate, and manual-review rate for rules-only versus fallback. Record latency and model calls per submission if measured. An AI improvement must not increase unsupported acceptance; if the baseline wins, retain it as the default. Report synthetic dataset limitations; never imply production accuracy.

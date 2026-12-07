@@ -17,7 +17,7 @@ from docflow.infrastructure.extraction.pdf import (
     payment_values,
 )
 
-FALLBACK_EXTRACTOR_VERSION = 4
+FALLBACK_EXTRACTOR_VERSION = 6
 LEGACY_FALLBACK_EXTRACTOR_VERSION = 2
 PROVIDER_PAGE_CHARACTERS = 4_000
 FIELDS: tuple[EvidenceField, ...] = ("amount_minor", "currency", "reference")

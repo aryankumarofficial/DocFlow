@@ -2,25 +2,33 @@
 
 import argparse
 import json
+from collections.abc import Callable
 from dataclasses import asdict
 from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
 
+from docflow.application.submissions import ReceiptExtraction
 from docflow.infrastructure.extraction.current_payment import (
-    EXTRACTOR_VERSION,
-    extract_current_receipt,
+    EXTRACTOR_VERSION as M36_EXTRACTOR_VERSION,
+)
+from docflow.infrastructure.extraction.current_payment import (
+    extract_current_receipt as extract_m36_receipt,
 )
 from evaluation import dataset, guard_layouts
 from evaluation.baseline import dataset_bytes, describe, outcome, rate
 from evaluation.dataset import FEE, FIELDS, Case
+from evaluation.m34_current_payment import (
+    EXTRACTOR_VERSION,
+    extract_current_receipt,
+)
 from evaluation.scoring import Observation, page_texts, score_receipt
 
 type Result = tuple[Case, Observation]
 
 
-def evaluate(case: Case, pdf: bytes) -> Result:
-    extraction = extract_current_receipt(pdf)
+def evaluate(case: Case, pdf: bytes, extract: Callable[[bytes], ReceiptExtraction]) -> Result:
+    extraction = extract(pdf)
     return case, score_receipt(case, page_texts(pdf), extraction.receipt, extraction.findings)
 
 
@@ -53,7 +61,12 @@ def field_row(layout: str, results: list[Result]) -> str:
 
 
 def report(
-    layouts: list[Result], regression: list[Result], layout_digest: str, regression_digest: str
+    layouts: list[Result],
+    regression: list[Result],
+    layout_digest: str,
+    regression_digest: str,
+    *,
+    m36: bool = False,
 ) -> str:
     cohorts = [
         (name, [row for row in layouts if row[0].family == name]) for name in guard_layouts.LAYOUTS
@@ -62,14 +75,15 @@ def report(
         [("New layouts pooled", layouts), ("Billing statement (regression)", regression)]
     )
 
+    extractor_version = M36_EXTRACTOR_VERSION if m36 else EXTRACTOR_VERSION
     lines = [
-        "# M3.5 deterministic guard validation",
+        "# M3.6 frozen regression scoring" if m36 else "# M3.5 deterministic guard validation",
         "",
         f"Dataset `{guard_layouts.DATASET_VERSION}` has {len(layouts)} new PDFs."
         f" Frozen manifest SHA-256 `{layout_digest}`.",
         f"The {len(regression)} billing statements come from the original frozen manifest"
         f" `{regression_digest}`.",
-        f"Default extractor version `{EXTRACTOR_VERSION}`, pypdf `{version('pypdf')}`."
+        f"Default extractor version `{extractor_version}`, pypdf `{version('pypdf')}`."
         f" Each PDF is scored independently against `{FEE.currency} {FEE.amount_minor}`"
         " in minor units.",
         "",
@@ -137,7 +151,9 @@ def observations(results: list[Result]) -> dict[str, object]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", required=True, type=Path)
-    output: Path = parser.parse_args().output_dir
+    parser.add_argument("--m3.6", dest="m36", action="store_true", help="score extractor version 5")
+    args = parser.parse_args()
+    output: Path = args.output_dir
 
     generated = [(case, case.pdf()) for case in guard_layouts.CASES]
     manifest = guard_layouts.manifest_bytes(generated)
@@ -151,9 +167,12 @@ def main() -> None:
         if actual != expected:
             parser.error(f"frozen dataset digest changed: expected {expected}, got {actual}")
 
-    layouts = [evaluate(case, pdf) for case, pdf in generated]
+    extract = extract_m36_receipt if args.m36 else extract_current_receipt
+    layouts = [evaluate(case, pdf, extract) for case, pdf in generated]
     regression = [
-        evaluate(case, pdf) for case, pdf in previous if case.family in dataset.SPLITS["held-out"]
+        evaluate(case, pdf, extract)
+        for case, pdf in previous
+        if case.family in dataset.SPLITS["held-out"]
     ]
     output.mkdir(parents=True, exist_ok=True)
     for case, pdf in generated:
@@ -168,7 +187,8 @@ def main() -> None:
         encoding="utf-8",
     )
     (output / "report.md").write_text(
-        report(layouts, regression, layout_digest, regression_digest), encoding="utf-8"
+        report(layouts, regression, layout_digest, regression_digest, m36=args.m36),
+        encoding="utf-8",
     )
 
 

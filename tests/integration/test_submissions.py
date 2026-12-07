@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from uuid import uuid4
@@ -19,7 +19,8 @@ from docflow.application.submissions import (
 from docflow.infrastructure.db.submissions import Postgres
 from docflow.infrastructure.extraction.pdf import EXTRACTOR_VERSION, extract_receipt
 from docflow.main import DEMO_PROVIDER_NAMESPACE, DEMO_WORKSPACE, create_app
-from tests.current_payment_fixtures import competing_row
+from evaluation import m34_current_payment
+from tests.current_payment_fixtures import competing_entries, competing_row
 from tests.synthetic import MATCH, pdf_bytes
 
 FIELDS = {
@@ -317,19 +318,31 @@ def test_failure_after_writing_findings_rolls_back_whole_attempt(
     assert upload(client, key, pdf).status_code == 201
 
 
+@pytest.mark.parametrize("version", [EXTRACTOR_VERSION, m34_current_payment.EXTRACTOR_VERSION])
 def test_saved_legacy_result_is_read_and_replayed_after_extractor_upgrade(
-    client: TestClient, database: URL
+    client: TestClient, database: URL, version: int
 ) -> None:
     key = str(uuid4())
     fields = FIELDS | {"external_registration_id": f"LEGACY-{key}"}
-    pdf = competing_row(f"Payment reference: {key}")
+    extract: Callable[[bytes], ReceiptExtraction]
+    if version == EXTRACTOR_VERSION:
+        pdf = competing_row(f"Payment reference: {key}")
+
+        def extract_v1(data: bytes) -> ReceiptExtraction:
+            return ReceiptExtraction(extract_receipt(data))
+
+        extract = extract_v1
+    else:
+        pdf = competing_entries(key)
+        extract = m34_current_payment.extract_current_receipt
+
     engine = create_engine(database)
     try:
         old_intake = Intake(
             Postgres(engine, DEMO_WORKSPACE).transaction,
             ReceiptChecks(
-                lambda data: ReceiptExtraction(extract_receipt(data)),
-                EXTRACTOR_VERSION,
+                extract,
+                version,
                 DEMO_PROVIDER_NAMESPACE,
             ),
         )
