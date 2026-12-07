@@ -11,7 +11,10 @@ from sqlalchemy import Connection, create_engine, text
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import IntegrityError
 
+from docflow.application.reviews import ReviewPosition
+from docflow.infrastructure.db.reviews import PostgresReviewTransaction
 from docflow.main import create_app
+from tests.conftest import migrate, temporary_database
 from tests.integration.test_submissions import FIELDS, upload
 from tests.synthetic import MATCH, pdf_bytes
 
@@ -164,6 +167,8 @@ def test_notes_and_attribution_and_append_only_history(
         "review_state": "pending",
         "revision": 0,
         "history": [],
+        "replaces": None,
+        "replacements": [],
     }
 
     for decision in ("reject", "request_replacement"):
@@ -217,12 +222,14 @@ def test_notes_and_attribution_and_append_only_history(
         "review_state": "approved",
         "revision": 3,
         "history": list(reversed(entries)),
+        "replaces": None,
+        "replacements": [],
     }
     assert reviewer.get(saved.headers["location"]).json() == saved.json()
     for statement in (
         "UPDATE review_history SET note = 'changed' WHERE submission_id = :id",
         "DELETE FROM review_history WHERE submission_id = :id",
-        "TRUNCATE review_history",
+        "TRUNCATE review_history, replacement_links",
     ):
         with pytest.raises(IntegrityError, match="append-only"), sql.begin():
             sql.execute(text(statement), {"id": submission_id})
@@ -278,3 +285,338 @@ def test_history_insert_failure_rolls_back_decision(reviewer: TestClient, sql: C
     finally:
         with sql.begin():
             sql.execute(text("ALTER TABLE review_history DROP CONSTRAINT synthetic_test_failure"))
+
+
+def request_replacement(client: TestClient, original_id: str, revision: int = 0) -> None:
+    response = client.post(
+        f"{INBOX}/{original_id}/review",
+        json={
+            "decision": "request_replacement",
+            "note": "Please send a corrected receipt.",
+            "expected_revision": revision,
+        },
+    )
+    assert response.status_code == 200, response.text
+
+
+def replace(
+    client: TestClient,
+    original_id: str,
+    key: str,
+    pdf: bytes,
+    revision: int = 1,
+    *,
+    filename: str = "replacement.pdf",
+) -> Response:
+    return client.post(
+        f"{INBOX}/{original_id}/replacements",
+        headers={"Idempotency-Key": key},
+        data={"expected_revision": str(revision)},
+        files={"receipt": (filename, pdf, "application/pdf")},
+    )
+
+
+def test_replacement_requires_local_reviewer_and_scoped_original(
+    reviewer: TestClient, database: URL, sql: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original_id = submit(reviewer).json()["id"]
+    request_replacement(reviewer, original_id)
+    endpoint = f"{INBOX}/{original_id}/replacements"
+    key = str(uuid4())
+    pdf = pdf_bytes(MATCH)
+    for auth in (Auth(), ("wrong-actor", AUTH[1])):
+        response = reviewer.post(endpoint, auth=auth)
+        assert response.status_code == 401
+        assert response.headers["www-authenticate"].startswith("Basic")
+    for headers in ({"Host": "example.test"}, {"X-Forwarded-For": "127.0.0.1"}):
+        assert reviewer.post(endpoint, headers=headers).status_code == 403
+    with TestClient(
+        create_app(database), base_url="http://127.0.0.1", client=("192.0.2.1", 50001)
+    ) as remote:
+        assert remote.post(endpoint, auth=AUTH).status_code == 403
+    monkeypatch.delenv("DOCFLOW_LOCAL_REVIEW_PASSWORD")
+    with TestClient(
+        create_app(database), base_url="http://127.0.0.1", client=("127.0.0.1", 50001)
+    ) as disabled:
+        assert disabled.post(endpoint, auth=AUTH).status_code == 403
+
+    injected = reviewer.post(
+        endpoint,
+        headers={"Idempotency-Key": key},
+        data={"expected_revision": "1", "workspace_id": "replacement-other"},
+        files={"receipt": ("receipt.pdf", pdf, "application/pdf")},
+    )
+    assert injected.status_code == 422
+    with sql.begin():
+        sql.execute(text("INSERT INTO workspaces (id) VALUES ('replacement-other')"))
+        sql.execute(
+            text("UPDATE submissions SET workspace_id = 'replacement-other' WHERE id = :id"),
+            {"id": original_id},
+        )
+    assert replace(reviewer, original_id, key, pdf).status_code == 404
+    assert replace(reviewer, str(uuid4()), key, pdf).status_code == 404
+    with sql.begin():
+        assert (
+            sql.execute(
+                text("SELECT count(*) FROM submissions WHERE idempotency_key = :key"), {"key": key}
+            ).scalar_one()
+            == 0
+        )
+
+
+def test_replacement_rejects_stale_ineligible_and_fulfilled_requests(
+    reviewer: TestClient,
+) -> None:
+    original_id = submit(reviewer).json()["id"]
+    endpoint = f"{INBOX}/{original_id}/review"
+    key = str(uuid4())
+    pdf = pdf_bytes(MATCH)
+    pending = replace(reviewer, original_id, key, pdf, 0)
+    assert (pending.status_code, pending.json()["code"]) == (409, "replacement_not_requested")
+
+    request_replacement(reviewer, original_id)
+    stale = replace(reviewer, original_id, key, pdf, 0)
+    assert (stale.status_code, stale.json()["code"]) == (409, "stale_review")
+    assert reviewer.post(endpoint, json=APPROVE | {"expected_revision": 1}).status_code == 200
+    revoked = replace(reviewer, original_id, key, pdf, 2)
+    assert (revoked.status_code, revoked.json()["code"]) == (409, "replacement_not_requested")
+
+    request_replacement(reviewer, original_id, revision=2)
+    invalid = replace(reviewer, original_id, key, b"not a pdf", 3)
+    assert (invalid.status_code, invalid.json()["code"]) == (422, "invalid_pdf")
+    uploaded = replace(reviewer, original_id, key, pdf, 3)
+    assert uploaded.status_code == 201
+    fulfilled = replace(reviewer, original_id, str(uuid4()), pdf, 3)
+    assert (fulfilled.status_code, fulfilled.json()["code"]) == (
+        409,
+        "replacement_already_uploaded",
+    )
+
+    request_replacement(reviewer, original_id, revision=3)
+    other = submit(reviewer).json()
+    reference_line = f"Payment reference: {other['fields']['reference']}"
+    next_upload = replace(
+        reviewer, original_id, str(uuid4()), pdf_bytes((MATCH[0],), (reference_line,)), 4
+    )
+    assert next_upload.status_code == 201
+    flagged = next_upload.json()
+    assert flagged["result"] == "needs_review"
+    assert [check["code"] for check in flagged["checks"]] == ["reused_reference"]
+    assert flagged["checks"][0]["evidence"] == {"page": 2, "snippet": reference_line}
+    links = reviewer.get(endpoint).json()["replacements"]
+    assert [(link["request_revision"], link["replacement_id"]) for link in links] == [
+        (4, next_upload.json()["id"]),
+        (3, uploaded.json()["id"]),
+    ]
+
+
+def test_replacement_uses_original_fee_and_preserves_evidence_and_decision_history(
+    reviewer: TestClient, sql: Connection
+) -> None:
+    original = submit(reviewer, mismatch=True).json()
+    original_id = original["id"]
+    endpoint = f"{INBOX}/{original_id}/review"
+    request_replacement(reviewer, original_id)
+    before = reviewer.get(endpoint).json()
+
+    with sql.begin():
+        sql.execute(
+            text("""
+            INSERT INTO workflow_configs
+                (workspace_id, workflow, event_id, ticket_category, version, amount_minor, currency)
+            VALUES
+                ('demo', 'training_registration_v1', 'training-demo', 'standard', 99, 79900, 'USD')
+        """)
+        )
+    try:
+        reference_line = f"Payment reference: {original['fields']['reference']}"
+        pdf = pdf_bytes((MATCH[0],), (reference_line,))
+        uploaded = replace(reviewer, original_id, str(uuid4()), pdf)
+        assert uploaded.status_code == 201, uploaded.text
+        attempt = uploaded.json()
+        assert attempt["registration"] == original["registration"]
+        for field in ("workflow", "config_version", "expected_currency", "expected_minor"):
+            assert attempt[field] == original[field]
+        assert attempt["result"] == "checks_passed"
+        assert attempt["checks"] == []
+        assert attempt["evidence"]["reference"] == {"page": 2, "snippet": reference_line}
+
+        link = {"original_id": original_id, "request_revision": 1, "replacement_id": attempt["id"]}
+        assert reviewer.get(f"{INBOX}/{attempt['id']}", auth=Auth()).status_code == 404
+        assert reviewer.get(f"/submissions/{attempt['id']}", auth=Auth()).status_code == 404
+        assert reviewer.get(uploaded.headers["location"], auth=Auth()).status_code == 401
+        child = reviewer.get(uploaded.headers["location"]).json()
+        assert child == {
+            "submission": attempt,
+            "review_state": "pending",
+            "revision": 0,
+            "history": [],
+            "replaces": link,
+            "replacements": [],
+        }
+        assert reviewer.post(uploaded.headers["location"], json=APPROVE).status_code == 200
+        assert reviewer.get(endpoint).json() == before | {"replacements": [link]}
+        assert reviewer.get(f"{INBOX}/{original_id}").json() == original
+    finally:
+        with sql.begin():
+            sql.execute(text("DELETE FROM workflow_configs WHERE version = 99"))
+
+
+def test_replacement_replays_after_later_decisions_and_conflicts_on_changed_input(
+    reviewer: TestClient,
+) -> None:
+    original_id = submit(reviewer).json()["id"]
+    other_id = submit(reviewer).json()["id"]
+    request_replacement(reviewer, original_id)
+    request_replacement(reviewer, other_id)
+    key = str(uuid4())
+    pdf = pdf_bytes(MATCH)
+    first = replace(reviewer, original_id, key, pdf)
+    assert first.status_code == 201
+    assert reviewer.post(first.headers["location"], json=APPROVE).status_code == 200
+    assert (
+        reviewer.post(
+            f"{INBOX}/{original_id}/review", json=APPROVE | {"expected_revision": 1}
+        ).status_code
+        == 200
+    )
+
+    replay = replace(reviewer, original_id, key, pdf, filename="renamed.pdf")
+    assert replay.status_code == 200
+    assert replay.headers["location"] == first.headers["location"]
+    assert replay.json() == first.json()
+    for changed in (
+        replace(reviewer, original_id, key, pdf_bytes((MATCH[0],))),
+        replace(reviewer, original_id, key, pdf, 2),
+        replace(reviewer, other_id, key, pdf),
+        upload(reviewer, key, pdf),
+    ):
+        assert (changed.status_code, changed.json()["code"]) == (409, "idempotency_conflict")
+
+    intake_key = str(uuid4())
+    assert upload(reviewer, intake_key, pdf).status_code == 201
+    conflict = replace(reviewer, other_id, intake_key, pdf)
+    assert (conflict.status_code, conflict.json()["code"]) == (409, "idempotency_conflict")
+
+
+@pytest.mark.parametrize("same_key", [False, True])
+def test_concurrent_replacement_uploads_commit_one_attempt(
+    reviewer: TestClient, sql: Connection, same_key: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = submit(reviewer, mismatch=True).json()
+    original_id = original["id"]
+    request_replacement(reviewer, original_id)
+    pdf = pdf_bytes((MATCH[0], f"Payment reference: {original['fields']['reference']}"))
+    key = str(uuid4())
+    other_key = key if same_key else str(uuid4())
+    ready = Barrier(2)
+
+    original_position = PostgresReviewTransaction.position
+
+    def position_at_barrier(
+        store: PostgresReviewTransaction, submission_id: UUID, *, lock: bool = False
+    ) -> ReviewPosition | None:
+        if lock:
+            ready.wait(timeout=10)
+        return original_position(store, submission_id, lock=lock)
+
+    monkeypatch.setattr(PostgresReviewTransaction, "position", position_at_barrier)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first = workers.submit(replace, reviewer, original_id, key, pdf)
+        second = workers.submit(replace, reviewer, original_id, other_key, pdf)
+        responses = [first.result(timeout=20), second.result(timeout=20)]
+    created = next(response for response in responses if response.status_code == 201)
+    other = next(response for response in responses if response is not created)
+    if same_key:
+        assert other.status_code == 200
+        assert other.json() == created.json()
+    else:
+        assert (other.status_code, other.json()["code"]) == (409, "replacement_already_uploaded")
+    with sql.begin():
+        assert (
+            sql.execute(
+                text("SELECT count(*) FROM submissions WHERE idempotency_key = ANY(:keys)"),
+                {"keys": [key, other_key]},
+            ).scalar_one()
+            == 1
+        )
+        assert sql.execute(
+            text("SELECT replacement_id FROM replacement_links WHERE original_id = :id"),
+            {"id": original_id},
+        ).scalar_one() == UUID(created.json()["id"])
+
+
+def test_replacement_link_failure_rolls_back_attempt_and_reference_claim(
+    reviewer: TestClient, sql: Connection
+) -> None:
+    original_id = submit(reviewer).json()["id"]
+    request_replacement(reviewer, original_id)
+    key = str(uuid4())
+    reference = uuid4().hex
+    pdf = pdf_bytes((MATCH[0], f"Payment reference: {reference}"))
+    with sql.begin():
+        sql.execute(
+            text("""
+            ALTER TABLE replacement_links ADD CONSTRAINT synthetic_link_failure
+            CHECK (false) NOT VALID
+        """)
+        )
+    try:
+        with pytest.raises(IntegrityError, match="synthetic_link_failure"):
+            replace(reviewer, original_id, key, pdf)
+        with sql.begin():
+            assert (
+                sql.execute(
+                    text("SELECT count(*) FROM submissions WHERE idempotency_key = :key"),
+                    {"key": key},
+                ).scalar_one()
+                == 0
+            )
+            assert (
+                sql.execute(
+                    text(
+                        "SELECT count(*) FROM payment_reference_claims WHERE reference = :reference"
+                    ),
+                    {"reference": reference},
+                ).scalar_one()
+                == 0
+            )
+        assert reviewer.get(f"{INBOX}/{original_id}/review").json()["replacements"] == []
+    finally:
+        with sql.begin():
+            sql.execute(
+                text("ALTER TABLE replacement_links DROP CONSTRAINT synthetic_link_failure")
+            )
+    assert replace(reviewer, original_id, key, pdf).status_code == 201
+
+
+def test_migration_keeps_existing_replacement_request_uploadable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DOCFLOW_LOCAL_REVIEW_PASSWORD", AUTH[1])
+    with temporary_database() as legacy_db:
+        migrate(legacy_db, revision="0004_payment_reference_claims")
+        with TestClient(
+            create_app(legacy_db), base_url="http://127.0.0.1", client=("127.0.0.1", 50001)
+        ) as api:
+            api.auth = AUTH
+            original = submit(api, mismatch=True).json()
+            original_id = original["id"]
+            review_url = f"{INBOX}/{original_id}/review"
+            event = api.post(
+                review_url,
+                json={
+                    "decision": "request_replacement",
+                    "note": "This request predates replacement uploads.",
+                    "expected_revision": 0,
+                },
+            )
+            assert event.status_code == 200
+            migrate(legacy_db)
+            detail = api.get(review_url).json()
+            assert detail["submission"] == original
+            assert detail["history"] == [event.json()]
+            assert detail["replacements"] == []
+            response = replace(api, original_id, str(uuid4()), pdf_bytes(MATCH))
+            assert response.status_code == 201
+            assert api.get(review_url).json()["history"] == [event.json()]

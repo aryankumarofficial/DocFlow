@@ -1,0 +1,55 @@
+<section class="review-section" aria-labelledby="replacement-heading">
+  <h2 id="replacement-heading">Upload replacement</h2>
+  <noscript><p>Enable JavaScript to upload a replacement receipt.</p></noscript>
+  <form id="replacement-form" method="post" enctype="multipart/form-data"
+        action="/v1/submissions/{{ submission.id }}/replacements" data-key="{{ replacement_key }}">
+    <input type="hidden" name="expected_revision" value="{{ view.revision }}">
+    <label for="replacement-receipt">Replacement PDF receipt</label>
+    <input id="replacement-receipt" name="receipt" type="file" accept=".pdf,application/pdf"
+           aria-describedby="replacement-help" required>
+    <p id="replacement-help">Up to 5 MB and five pages.</p>
+    <p id="replacement-error" role="alert" tabindex="-1"></p>
+    <p id="replacement-progress" role="status"></p>
+    <button type="submit" disabled>Upload replacement</button>
+  </form>
+</section>
+<script>
+  {
+    const form = document.getElementById("replacement-form");
+    const button = form.querySelector("button");
+    const receipt = document.getElementById("replacement-receipt");
+    const error = document.getElementById("replacement-error");
+    const progress = document.getElementById("replacement-progress");
+    button.disabled = false;
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const body = new FormData(form);
+      button.disabled = true;
+      receipt.disabled = true;
+      error.textContent = "";
+      progress.textContent = "Checking replacement…";
+      let focusTarget = error;
+      try {
+        const response = await fetch(form.action, {
+          method: "POST",
+          headers: {"Idempotency-Key": form.dataset.key},
+          body,
+        });
+        const payload = await response.json();
+        if (response.ok) {
+          window.location.assign("/review/" + encodeURIComponent(payload.id));
+          return;
+        }
+        error.textContent = payload.message || "The replacement could not be saved.";
+        if (payload.field === "receipt") focusTarget = receipt;
+      } catch {
+        error.textContent = "The response could not be read. Retry with the same PDF.";
+      }
+      progress.textContent = "";
+      button.disabled = false;
+      receipt.disabled = false;
+      focusTarget.focus();
+    });
+  }
+</script>

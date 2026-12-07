@@ -33,6 +33,25 @@
   </form>
 </section>
 
+{% if view.replaces or view.replacements %}
+<section class="review-section" aria-labelledby="linked-attempts-heading">
+  <h2 id="linked-attempts-heading">Linked attempts</h2>
+  <ul>
+    {% if view.replaces %}
+    <li><a href="/review/{{ view.replaces.original_id }}">Original attempt</a>
+      · Request revision {{ view.replaces.request_revision }}</li>
+    {% endif %}
+    {% for link in view.replacements %}
+    <li><a href="/review/{{ link.replacement_id }}">Replacement for revision {{ link.request_revision }}</a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if replacement_key %}
+{% include "replacement_upload.html" %}
+{% endif %}
+
 <section class="review-section" aria-labelledby="history-heading">
   <h2 id="history-heading">Decision history</h2>
   {% if view.history %}

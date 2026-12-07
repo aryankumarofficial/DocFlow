@@ -61,7 +61,7 @@ class SavedAttempt:
 class Transaction(Protocol):
     def claim(self, registration: Registration, key: str, fingerprint: str) -> UUID | None: ...
 
-    def by_key(self, key: str) -> SavedAttempt: ...
+    def by_key(self, key: str) -> SavedAttempt | None: ...
 
     def resolve_fee(self, registration: Registration) -> Fee | None: ...
 
@@ -72,55 +72,80 @@ class Transaction(Protocol):
 
     def save(self, result: Result) -> None: ...
 
-    def by_id(self, submission_id: UUID) -> Result | None: ...
+    def by_id(
+        self, submission_id: UUID, *, include_replacements: bool = False
+    ) -> Result | None: ...
+
+
+def fingerprint_for(fields: list[str | int], pdf: bytes) -> str:
+    encoded = json.dumps(fields, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+    return hashlib.sha256(encoded + b"\x00" + pdf).hexdigest()
+
+
+def replay(store: Transaction, key: str, fingerprint: str) -> Result | None:
+    previous = store.by_key(key)
+    if previous is None:
+        return None
+    if previous.fingerprint != fingerprint:
+        raise IdempotencyConflict
+    return previous.result
+
+
+@dataclass(frozen=True)
+class ReceiptChecks:
+    extract: Callable[[bytes], Receipt]
+    extractor_version: int
+    provider_namespace: str
+
+    def check_and_save(
+        self,
+        store: Transaction,
+        submission_id: UUID,
+        registration: Registration,
+        fee: Fee,
+        pdf: bytes,
+    ) -> Result:
+        receipt = self.extract(pdf)
+        findings = check_receipt(fee, receipt)
+        if receipt.reference is not None and not store.claim_reference(
+            self.provider_namespace, receipt.reference, registration.external_registration_id
+        ):
+            findings += (
+                Finding("reused_reference", "reference", evidence=receipt.evidence["reference"]),
+            )
+        outcome = "needs_review" if findings else "checks_passed"
+        result = Result(
+            submission_id, registration, fee, receipt, findings, outcome, self.extractor_version
+        )
+        store.save(result)
+        return result
 
 
 @dataclass(frozen=True)
 class Intake:
     transaction: Callable[[], AbstractContextManager[Transaction]]
-    extract: Callable[[bytes], Receipt]
-    extractor_version: int
-    provider_namespace: str
+    checks: ReceiptChecks
 
     def submit(self, registration: Registration, key: str, pdf: bytes) -> tuple[Result, bool]:
-        fields = json.dumps(
+        fingerprint = fingerprint_for(
             [
                 registration.external_registration_id,
                 registration.event_id,
                 registration.ticket_category,
             ],
-            ensure_ascii=True,
-            separators=(",", ":"),
+            pdf,
         )
-        fingerprint = hashlib.sha256(fields.encode("ascii") + b"\x00" + pdf).hexdigest()
-
         with self.transaction() as store:
             submission_id = store.claim(registration, key, fingerprint)
             if submission_id is None:
-                previous = store.by_key(key)
-                if previous.fingerprint != fingerprint:
-                    raise IdempotencyConflict
-                return previous.result, False
+                previous = replay(store, key, fingerprint)
+                assert previous is not None
+                return previous, False
 
             fee = store.resolve_fee(registration)
             if fee is None:
                 raise UnknownFee
-            receipt = self.extract(pdf)
-            findings = check_receipt(fee, receipt)
-            if receipt.reference is not None and not store.claim_reference(
-                self.provider_namespace, receipt.reference, registration.external_registration_id
-            ):
-                findings += (
-                    Finding(
-                        "reused_reference", "reference", evidence=receipt.evidence["reference"]
-                    ),
-                )
-            outcome = "needs_review" if findings else "checks_passed"
-            result = Result(
-                submission_id, registration, fee, receipt, findings, outcome, self.extractor_version
-            )
-            store.save(result)
-        return result, True
+            return self.checks.check_and_save(store, submission_id, registration, fee, pdf), True
 
     def read(self, submission_id: UUID) -> Result:
         with self.transaction() as store:

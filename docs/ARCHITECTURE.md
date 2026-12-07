@@ -9,7 +9,7 @@ One FastAPI service uses Postgres. Routes and templates call the application use
 | `src/docflow/main.py` | Application factory and server-selected demo workspace, actor, and provider namespace |
 | `src/docflow/web/` | HTTP validation, local reviewer context, API responses, and Jinja pages |
 | `src/docflow/application/submissions.py` | Intake, fingerprinting, replay, and saved-read use cases |
-| `src/docflow/application/reviews.py` | Workspace-scoped inbox, saved review detail, and decision rules |
+| `src/docflow/application/reviews.py` | Workspace-scoped inbox, saved review detail, decisions, and replacement workflow |
 | `src/docflow/domain/registration.py` | Fee and receipt values, evidence, and deterministic checks |
 | `src/docflow/infrastructure/db/` | Postgres settings, queries, and transaction adapter |
 | `src/docflow/infrastructure/extraction/pdf.py` | Bounded PDF text extraction and evidence matching |
@@ -36,6 +36,14 @@ For a new intake with a reference, the application claims `(workspace_id, provid
 
 Migration `0004_payment_reference_claims` backfills the claim table from saved extractions with a reference. It selects the first submission by creation time and ID in each key group and leaves historical results and decisions intact. See the [claim decision](adr/0002-payment-reference-claims.md) for the ownership rule and rollout tradeoff.
 
+## M2.3 replacement persistence
+
+The upload takes the same scoped original-submission row lock as the decision use case. It checks for a replay before comparing the review position, then lets a fresh key proceed only for an unfulfilled current request. The original supplies the registration fields and fee snapshot. The shared receipt checks use the new PDF and the same provider namespace as intake.
+
+Migration `0005_replacement_links` adds a link to the original decision revision and the replacement attempt. A uniqueness constraint allows one replacement per original and revision. Foreign keys bind both attempts to the same workspace and bind the request revision to its audit entry. The attempt, extraction, reference claim, findings, and link commit together. See the [replacement decision](adr/0003-replacement-attempt-links.md).
+
+Review detail loads direct links by workspace alongside the saved result and history. The ordinary saved-read query only serves initial intake attempts. The PDF retention policy applies to replacement PDFs as well.
+
 ## Subsequent milestones
 
-M2 remains open for the replacement upload flow. M3 may add a bounded extraction fallback based on evaluation results. See the [roadmap](ROADMAP.md).
+M3 may add a bounded extraction fallback based on evaluation results. See the [roadmap](ROADMAP.md).

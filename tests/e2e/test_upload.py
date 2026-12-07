@@ -201,3 +201,80 @@ def test_browser_shows_reused_reference_in_reviewer_desk(server: str) -> None:
         expect(page.get_by_text(reference_line, exact=True)).to_be_visible()
         expect(page.get_by_text("Payment settlement has not been verified.")).to_be_visible()
         browser.close()
+
+
+@pytest.mark.parametrize("server", [REVIEW_PASSWORD], indirect=True)
+def test_browser_uploads_and_reviews_a_linked_replacement(server: str) -> None:
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_EXECUTABLE"))
+        page = browser.new_page(
+            http_credentials={"username": "demo-reviewer", "password": REVIEW_PASSWORD}
+        )
+        reference = "Payment reference: BROWSER-REPLACEMENT"
+        page.goto(server)
+        page.get_by_label("Registration ID").fill("SYNTH-BROWSER-REPLACEMENT")
+        page.get_by_label("PDF receipt").set_input_files(
+            {
+                "name": "original.pdf",
+                "mimeType": "application/pdf",
+                "buffer": pdf_bytes(("Amount paid: INR 349.00", reference)),
+            }
+        )
+        page.get_by_role("button", name="Check receipt").click()
+        expect(page.get_by_role("heading", name="Receipt result")).to_be_visible()
+        page.get_by_role("link", name="Reviewer inbox").click()
+        page.get_by_role("link", name="SYNTH-BROWSER-REPLACEMENT", exact=True).click()
+        expect(page.get_by_role("heading", name="Needs review")).to_be_visible()
+        original_url = page.url
+        expect(page.get_by_role("button", name="Upload replacement")).to_have_count(0)
+
+        page.get_by_label("Decision", exact=True).select_option("request_replacement")
+        page.get_by_label("Note", exact=True).fill("Please upload a receipt for the full fee.")
+        page.get_by_role("button", name="Save decision").click()
+        page.get_by_label("Replacement PDF receipt").set_input_files(
+            {
+                "name": "corrected.pdf",
+                "mimeType": "application/pdf",
+                "buffer": pdf_bytes((MATCH[0],), (reference,)),
+            }
+        )
+
+        calls: list[tuple[str, int, str]] = []
+
+        def lose_first_response(route: Route) -> None:
+            response = route.fetch()
+            calls.append(
+                (route.request.headers["idempotency-key"], response.status, response.json()["id"])
+            )
+            if len(calls) == 1:
+                route.abort("connectionreset")
+            else:
+                route.fulfill(response=response)
+
+        page.route("**/replacements", lose_first_response)
+        page.get_by_role("button", name="Upload replacement").click()
+        expect(page.get_by_role("alert").filter(has_text="Retry with the same PDF")).to_be_visible()
+        page.get_by_role("button", name="Upload replacement").click()
+        expect(page.get_by_role("heading", name="Checks passed")).to_be_visible()
+        key, _, replacement_id = calls[0]
+        assert calls == [(key, 201, replacement_id), (key, 200, replacement_id)]
+        replacement_url = f"{server}/review/{replacement_id}"
+        assert page.url == replacement_url
+        expect(page.get_by_text("Current state: Pending")).to_be_visible()
+        expect(page.get_by_text("No decisions recorded.")).to_be_visible()
+        page.get_by_text("Payment reference (page 2)", exact=True).click()
+        expect(page.get_by_text(reference, exact=True)).to_be_visible()
+
+        page.get_by_label("Decision", exact=True).select_option("approve")
+        page.get_by_role("button", name="Save decision").click()
+        expect(page.get_by_text("Current state: Approved")).to_be_visible()
+        page.get_by_role("link", name="Original attempt").click()
+        assert page.url == original_url
+        expect(page.get_by_role("heading", name="Needs review")).to_be_visible()
+        expect(page.get_by_text("Current state: Replacement requested")).to_be_visible()
+        expect(page.get_by_text("Please upload a receipt for the full fee.")).to_be_visible()
+        expect(page.get_by_role("button", name="Upload replacement")).to_have_count(0)
+        page.get_by_role("link", name="Replacement for revision 1").click()
+        assert page.url == replacement_url
+        expect(page.get_by_text("Current state: Approved")).to_be_visible()
+        browser.close()

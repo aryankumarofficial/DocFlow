@@ -13,6 +13,6 @@ Start with [STATUS](STATUS.md) and the active item in [ROADMAP](ROADMAP.md). Eac
 | Testing, Git, CI, agent handoffs | [DELIVERY](DELIVERY.md) |
 | Local setup, release, rollback | [RUNBOOK](RUNBOOK.md) |
 | Milestones and exact next task | [ROADMAP](ROADMAP.md) / [STATUS](STATUS.md) |
-| Why decisions were made | [ADR-0001](adr/0001-modular-monolith.md), [ADR-0002](adr/0002-payment-reference-claims.md) |
+| Why decisions were made | [ADR-0001](adr/0001-modular-monolith.md), [ADR-0002](adr/0002-payment-reference-claims.md), [ADR-0003](adr/0003-replacement-attempt-links.md) |
 
 Proposed contracts are planning decisions; don't report them as implemented until the status and checks confirm it. Update this index and the Architecture file map when documents or entry points move.

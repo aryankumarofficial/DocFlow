@@ -59,3 +59,15 @@ For each new intake with an unambiguous extracted reference, the server checks t
 Another submission for the owning registration can use the same reference. Identical replays still return the original saved payload and HTTP 200. A new submission using another registration's reference returns HTTP 201 with `result: "needs_review"` and a `reused_reference` check. The check has `field: "reference"`, null expected and observed amounts, and the page and matched text from the current receipt. The response does not include the other registration's details. This is a paperwork flag. Payment settlement has not been verified.
 
 Existing references are seeded into the same namespace. If pre-existing records collide, the earliest saved submission by creation time owns the reference, with ascending submission ID breaking ties. This rule applies to new attempts after migration. Historical responses and decisions remain as saved.
+
+## M2.3 local replacement uploads
+
+`POST /v1/submissions/{id}/replacements` uses the same reviewer access and workspace checks as the decision endpoint. Send multipart `expected_revision` from the original attempt's review detail and one `receipt` PDF, with an `Idempotency-Key` header. The intake PDF limits apply. The server rejects extra fields and copies the registration ID, event, category, and saved fee snapshot from the original attempt.
+
+With a fresh key, the revision must match the original's current `replacement_requested` decision and have no replacement. Stale revisions return **409** with `stale_review`. A current revision with no request returns **409** with `replacement_not_requested`. A second key for a fulfilled request returns **409** with `replacement_already_uploaded`. Unknown or out-of-workspace originals return **404**.
+
+A successful upload returns **201** with the new saved submission payload and a `Location` pointing to its reviewer detail. The attempt starts at `pending`, revision `0`, and the original keeps its result and decision history. The same workspace key and identical original ID, revision, and PDF bytes return **200** with the same saved payload, even after subsequent review decisions. Changing any of those inputs under that key returns **409** with `idempotency_conflict`. The key namespace is shared with ordinary intake. Filenames and multipart boundaries are outside the fingerprint.
+
+Reviewer detail adds a nullable `replaces` link and a `replacements` list ordered by descending request revision. Each link has `original_id`, `request_revision`, and `replacement_id`. The reviewer inbox includes replacements as independently reviewable attempts. Replacement results and links are available through the reviewer endpoints. An ordinary intake result remains accessible through its existing saved-read endpoint.
+
+The same receipt checks apply to the new PDF against the original fee snapshot. Reference ownership remains scoped by workspace and provider namespace. A replacement for the owning registration can use the same reference. A reference owned by a different registration still produces `reused_reference` with evidence from the new PDF.
