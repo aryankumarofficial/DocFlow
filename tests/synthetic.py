@@ -3,7 +3,10 @@
 MATCH = ("Amount paid: INR 499.00", "Payment reference: 000123")
 
 
-def pdf_bytes(*pages: tuple[str, ...], image_only: bool = False) -> bytes:
+def pdf_bytes(
+    *pages: tuple[str, ...], image_only: bool = False, raster_pbm: bytes | None = None
+) -> bytes:
+    image_only = image_only or raster_pbm is not None
     if image_only:
         pages = ((),)
     page_ids = " ".join(f"{4 + 2 * index} 0 R" for index in range(len(pages)))
@@ -13,11 +16,22 @@ def pdf_bytes(*pages: tuple[str, ...], image_only: bool = False) -> bytes:
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ]
     if image_only:
+        width, height = 2, 2
+        color_space = "/DeviceRGB /BitsPerComponent 8"
         pixels = b"FFFFFF000000000000FFFFFF>"
+        if raster_pbm is not None:
+            magic, dimensions, bitmap = raster_pbm.split(b"\n", 2)
+            width, height = (int(value) for value in dimensions.split())
+            if magic != b"P4" or len(bitmap) != ((width + 7) // 8) * height:
+                raise ValueError("Expected a packed P4 bitmap with a two-line header")
+            color_space = "/DeviceGray /BitsPerComponent 1 /Decode [1 0]"
+            pixels = bitmap.hex().encode("ascii") + b">"
         image = (
-            b"<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB"
-            b" /BitsPerComponent 8 /Filter /ASCIIHexDecode "
-            + f"/Length {len(pixels)} >>\nstream\n".encode()
+            (
+                f"<< /Type /XObject /Subtype /Image /Width {width} /Height {height} "
+                f"/ColorSpace {color_space} /Filter /ASCIIHexDecode "
+                f"/Length {len(pixels)} >>\nstream\n"
+            ).encode()
             + pixels
             + b"\nendstream"
         )
@@ -35,7 +49,12 @@ def pdf_bytes(*pages: tuple[str, ...], image_only: bool = False) -> bytes:
             escaped = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
             commands.append(f"({escaped}) Tj T*")
         commands.append("ET")
-        stream = "q 100 0 0 100 40 550 cm /Sample Do Q" if image_only else "\n".join(commands)
+        stream = "\n".join(commands)
+        if image_only:
+            display_width, display_height, y = (100, 100, 550)
+            if raster_pbm is not None:
+                display_width, display_height, y = width, height, 620
+            stream = f"q {display_width} 0 0 {display_height} 40 {y} cm /Sample Do Q"
         objects.append(f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream".encode())
     if image_only:
         objects.append(image)
