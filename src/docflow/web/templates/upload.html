@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Upload a receipt | DocFlow{% endblock %}
+{% block content %}
+<h1>Upload a training receipt</h1>
+<p>Use a synthetic PDF up to 5 MB and 5 pages. Try a
+  <a href="/samples/match">matching receipt</a> or an
+  <a href="/samples/mismatch">amount mismatch</a> with Training Demo, Standard.</p>
+<section aria-label="Registration receipt">
+  <form id="receipt-form" method="post" action="/?attempt={{ attempt }}" enctype="multipart/form-data"
+        data-key="{{ attempt }}">
+    <label for="external_registration_id">Registration ID</label>
+    <input id="external_registration_id" name="external_registration_id" required maxlength="64"
+           pattern="[A-Za-z0-9][A-Za-z0-9_\\-]{0,63}">
+    <label for="event_id">Event</label>
+    <select id="event_id" name="event_id" required>
+      <option value="training-demo">Training Demo</option>
+      <option value="training-advanced">Training Advanced</option>
+    </select>
+    <label for="ticket_category">Ticket category</label>
+    <select id="ticket_category" name="ticket_category" required>
+      <option value="standard">Standard</option>
+      <option value="student">Student (Training Demo)</option>
+    </select>
+    <label for="receipt">PDF receipt</label>
+    <input id="receipt" name="receipt" type="file" accept="application/pdf,.pdf" required>
+    <button type="submit">Check receipt</button>
+    <p id="upload-status" role="status"></p>
+    <p id="upload-error" role="alert">{{ error.message if error else "" }}</p>
+  </form>
+</section>
+<p><a href="/">Start a new upload</a></p>
+<script>
+  const form = document.querySelector("#receipt-form");
+  const button = form.querySelector("button");
+  const status = document.querySelector("#upload-status");
+  const error = document.querySelector("#upload-error");
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (button.disabled) return;
+    button.disabled = true;
+    status.textContent = "Checking receipt…";
+    error.textContent = "";
+    try {
+      const response = await fetch("/v1/submissions", {
+        method: "POST",
+        headers: { "Idempotency-Key": form.dataset.key },
+        body: new FormData(form),
+      });
+      if (response.status >= 500) throw new Error("Upload result unavailable");
+      const result = await response.json();
+      if (response.status === 200 || response.status === 201) {
+        window.location.assign("/submissions/" + encodeURIComponent(result.id));
+        return;
+      }
+      error.textContent = result.message;
+      if (form.elements.namedItem(result.field) instanceof HTMLElement) {
+        form.elements.namedItem(result.field).focus();
+      }
+    } catch {
+      error.textContent = "The response was lost. Retry with the same fields and PDF.";
+      button.textContent = "Retry upload";
+    } finally {
+      status.textContent = "";
+      button.disabled = false;
+    }
+  });
+</script>
+{% endblock %}

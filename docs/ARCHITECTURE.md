@@ -1,26 +1,28 @@
 # Architecture
 
 ## Dependency direction
-One deployable FastAPI service and Postgres. HTTP/UI calls application use cases; use cases depend on domain data and adapter interfaces; infrastructure implements the interfaces. Domain rules don't import web, SQLAlchemy, I/O, or LLM SDKs. Handler responsibilities: validate shape, call use case, map response. Keep SQL and provider details in infrastructure. Prefer one type and one module per real responsibility.
 
-## Proposed file map (create incrementally)
-| Path | Owns |
+One FastAPI service uses Postgres. Routes and templates call the application use case. The use case depends on the domain and typed transaction and extraction interfaces. The pure domain checks use fee, receipt, and evidence data. Postgres and PDF parsing live in separate infrastructure adapters.
+
+| Path | Responsibility |
 |---|---|
-| src/docflow/main.py | Application factory and wiring |
-| src/docflow/web/ | Routes, request/response schemas, templates, response mapping |
-| src/docflow/application/ | Analyze/review use cases and ports |
-| src/docflow/domain/ | Money, findings, state transitions, deterministic rules |
-| src/docflow/infrastructure/db/ | ORM mappings, repositories, transactions |
-| src/docflow/infrastructure/extraction/ | Text/PDF adapter, rule extractor, optional LLM adapter |
-| migrations/ | Alembic revisions and immutable seed/version strategy |
-| tests/{unit,integration,e2e}/ | Rules, DB/API, entry-point workflows |
-| tests/fixtures/synthetic/ | Generated examples and documented expected labels |
+| `src/docflow/main.py` | Application factory and server-selected demo workspace |
+| `src/docflow/web/` | HTTP validation, API response, Jinja upload and result pages |
+| `src/docflow/application/submissions.py` | Intake, fingerprinting, replay, and saved-read use cases |
+| `src/docflow/domain/registration.py` | Fee and receipt values, evidence, and deterministic checks |
+| `src/docflow/infrastructure/db/` | Postgres settings, queries, and transaction adapter |
+| `src/docflow/infrastructure/extraction/pdf.py` | Bounded PDF text extraction and evidence matching |
+| `migrations/` | Alembic schema and synthetic workspace fee versions |
+| `tests/` | Unit, real Postgres integration, and Chromium smoke tests |
 
-Use Python, FastAPI + Jinja, Pydantic at boundaries, SQLAlchemy + Alembic, pytest, Ruff, and mypy. Choose and pin a supported Python minor and lock dependencies during M1. Use one runner and consistent commands; keep a boring HTML UI rather than splitting frontend/backend deployment. Don't create empty layers before they're needed.
+## M1 flow and persistence
 
-## Flow and persistence
-Validate upload → resolve immutable config snapshot → extract page text → normalize typed fields + evidence → run pure checks → store result → display/review. M1 processes bounded text PDFs synchronously with explicit limits; M3 model fallback uses a hard deadline and produces a review finding on failure. Add a durable queue only when longer tasks require it. No third-party API calls inside a DB transaction.
+The request validates multipart shape and limits before the synchronous intake runs in a worker thread. A Postgres transaction inserts a submission claim using the unique `(workspace_id, idempotency_key)` constraint and `ON CONFLICT DO NOTHING`. At READ COMMITTED a concurrent retry waits for the winning claim, then reads the committed result in a new statement. A failed attempt rolls back the claim, extraction, and findings. A conflicting fingerprint returns 409. Identical replays bypass fee resolution, PDF extraction, and domain checks.
 
-Tables: workflow_configs (version, event, ticket category, amount/currency, window); submissions (workspace, external registration, config snapshot, processing and review state, idempotency metadata); extraction_results (version, normalized fields, minimized evidence); check_results (codes and evidence links); review_actions (actor, timestamp, reason; M2). Store monetary values as integer minor units. Use Postgres constraints and transactions for idempotency, isolated lookups, and reference claims; for concurrent uploads, use an atomic claim (unique scoped key), keep both submissions, and flag the second one rather than losing it. Restrict reference comparison to the same workspace and provider namespace; document the synthetic pilot namespace. Keep replacement attempts linked to the same registration. Never duplicate or erase historical review actions.
+For a new claim the server selects the highest fee version from `workflow_configs` for the workspace, `training_registration_v1`, event, and category. The extraction adapter reads up to five text pages, observes the PDF parser's resource budgets, and limits extracted text to 50,000 characters per page and each retained excerpt to 160 characters. The domain compares the integer amount only when the receipt currency matches the saved fee currency. Payment date, window, OCR, and external processing are outside the slice.
 
-Set UTC timestamps consistently; payment-date-only checks use the event's configured calendar zone. Use versioned fee snapshots so a later settings edit does not change previously evaluated cases. Document any additions here before saying they exist.
+`submissions` holds the workspace, registration and selection fields, retry metadata, and creation timestamp. `extraction_results` holds the resolved fee snapshot (workflow, version, integer minor amount, and currency), extractor version, extracted values, bounded evidence, and outcome. `check_results` preserves ordered findings and their evidence. Fee changes create a new version and saved results retain their original fee. The raw PDF, filename, and full page text are transient. Only matched evidence excerpts and processing metadata are retained. Saved reads scope the submission by server workspace and attach the saved extraction and findings.
+
+## Subsequent milestones
+
+M2 adds reviewer actions in append-only history and handles cross-registration reference reuse within the same workspace and provider namespace. M3 may add a bounded extraction fallback based on evaluation results. See the [roadmap](ROADMAP.md).

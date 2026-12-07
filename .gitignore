@@ -12,3 +12,5 @@ htmlcov/
 .local/
 *.log
 .DS_Store
+
+.uv-cache/
