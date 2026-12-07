@@ -1,22 +1,23 @@
 # Current status
 
-**2026-12-07 · M2.3 local replacement uploads · Verified locally, ready for diff review**
+**2026-12-07 · M3.1 deterministic extraction baseline · Verified locally, ready for diff review**
 
-M2.3 starts from `main` at `3936dc9`, after PR #3. A local reviewer can upload a replacement PDF for the current request revision and review the new pending attempt. The server copies registration details and the saved fee snapshot, runs the receipt checks on the new PDF, and links the two attempts in the reviewer desk. The original evidence, result, and decisions remain available.
+M3.1 starts from `main` at `e4e34b4155dffdd703c63b2c07a91190de62e9ec`, after PR #4. The frozen `m3.1-v1` dataset contains 10 development PDFs from two layout families and 8 PDFs from a separate, held-out billing statement family. It includes image-only receipts, missing and conflicting fields, USD and EUR, and genuine text that can be mistaken for a paid amount or payment reference. The extractor and receipt rules ran unchanged.
 
-Migration `0005_replacement_links` preserves existing requests. It enforces one replacement per request revision and keeps the link in the transaction that saves the new attempt. An identical replay returns the saved replacement ID after the original or replacement has been reviewed again. Changed input under the same key returns 409.
+The [baseline report](M3.1-BASELINE.md) records denominators, per-field scores, evidence support and expected versus observed check outcomes. Development exact match was 10/10 for all three fields. Held-out exact match was 3/8 for amount, 5/8 for currency and 3/8 for reference. The held-out manual-review rate matched the expected 5/8 in aggregate, but the extractor passed two cases that should have gone to review. All 13 held-out non-null excerpts appeared on their stated pages, and only 8 supported the predicted field in context.
 
 ## Local verification
 
-Linux, uv 0.13.9, Python 3.12.14, disposable Postgres 17.9, and Playwright Chromium Headless Shell 159.0.8154.6.
+Linux, uv 0.13.9, Python 3.12.14, pypdf 6.21.4, disposable Postgres 17.12 and Chromium 156.0.8078.79. Commands ran from the repository root with `UV_CACHE_DIR=/tmp/docflow-uv-cache`.
 
-| Command or check | Outcome |
+| Command | Outcome |
 |---|---|
-| `uv run --locked pytest tests/integration/test_reviews.py` | 13 passed with real Postgres. Covered reviewer access, workspace isolation, stale and ineligible requests, migration from M2.2 with an existing request, preserved history, fee snapshots, replay, and rollback after a failed link insert. Two simultaneous keys created one replacement. Two simultaneous identical requests returned the same ID. |
-| `uv run --locked pytest tests/e2e/test_upload.py -k linked_replacement` | Passed. The browser requested a replacement, retried after a lost response, reviewed and approved the same replacement, and followed the links to verify the original history. |
-| `uv run --locked pytest` | 53 passed, 0 skipped. Includes the M1 and M2.1 regressions, the M2.2 reference race and browser test, and replacement checks for both same-registration reference reuse and cross-registration flags. |
+| `uv run --locked python -m evaluation.baseline --output-dir /tmp/docflow-m3.1` | Rebuilt all 18 PDFs, verified the frozen manifest SHA-256, and generated labels, per-case observations and the split report. |
+| `uv run --locked python -m evaluation.baseline --output-dir /tmp/docflow-m3.1-repeat` and `diff -qr /tmp/docflow-m3.1 /tmp/docflow-m3.1-repeat` | Outputs matched byte for byte. |
+| `uv run --locked pytest tests/unit/test_evaluation.py` | 16 passed. Covered reproducibility, split separation, true image-only PDFs, typed exact match, evidence, metric denominators and report output. |
+| `TEST_DATABASE_URL=postgresql+psycopg://docflow@127.0.0.1:55432/postgres CHROMIUM_EXECUTABLE=/usr/bin/chromium uv run --locked pytest` | 69 passed, 0 skipped, including the existing Postgres integration and browser suite. |
 | `uv run --locked ruff check .`, `uv run --locked ruff format --check .`, `uv run --locked mypy`, and `git diff --check` | Passed. |
 
-The milestone's inbox, decision history, reference reuse race, replacement flow, visibility, access, and upload-to-decision demonstration passed locally. Hosted CI has not been run for this diff.
+The sample is synthetic, uses one fee and one held-out family, and scores the PDF text layer. Image-only cases expect null fields. `paid_on` stays deferred. Check outcomes cover isolated receipt checks. Hosted CI and the optional fallback are pending. M3 remains open.
 
-**Next task** Build a held-out synthetic receipt set and record the deterministic extraction baseline for M3.
+**Next task** Implement the optional extraction fallback boundary and verify it with mocked responses on development layouts.

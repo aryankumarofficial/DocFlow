@@ -3,6 +3,14 @@
 ## M1 baseline
 Use generated text PDFs with documented layout and ground-truth labels. Track field exact match after deterministic normalization; for amounts use minor units, for dates ISO text, and preserve leading zeros in references. Check expected versus observed result and the reason codes at the workflow level. Null is correct when the field was not present. Keep file/page provenance.
 
+## M3.1 frozen deterministic baseline
+
+From the repository root, run `uv run --locked python -m evaluation.baseline --output-dir /tmp/docflow-m3.1`. The command regenerates the PDFs, checks the frozen manifest digest, and writes `labels.json`, `observations.json`, and `report.md` alongside the PDFs. The [recorded baseline](M3.1-BASELINE.md) preserves the results from the M3.1 run. The evaluation dataset lives in [`evaluation/`](../evaluation/) and is separate from the demo fixtures.
+
+The development split contains portal and raster receipts. The held-out split contains the full two-page billing statement family. Use development layouts when changing extraction behavior and keep the held-out family for comparison. The manifest digest covers split membership, the fee, PDF hashes, labels, evidence and expected checks. Ground truth describes the payment for the document's current context. Missing values and conflicting candidates are null. Raster-only receipts have visible payment details and no text layer, so their text-layer labels are null. `paid_on` remains deferred.
+
+Evidence scoring checks that the emitted excerpt occurs on its stated page and includes a hand-annotated span that supports the predicted value in context. An amount due, order ID, or historical payment can appear verbatim in the PDF and still fail that check. Metrics describe this small synthetic corpus and use the unchanged deterministic extractor and receipt rules. The workflow comparison treats each PDF as an independent submission against a fixed fee.
+
 ## M3 optional hosted model
 Input: the minimum page text needed, page labels, and a rigid field schema. Do not send raw PDFs, real records, credentials, or expected fees to the model. Treat input as untrusted. The model returns candidates and evidence per field, not a decision. Validate schema, normalize deterministically, and verify each excerpt against the named page; discard unsupported values. A deadline, error, missing key, or exhausted budget routes to manual review. Do not retry indefinitely. Record adapter/model and prompt versions and high-level timings without logging raw prompts.
 
