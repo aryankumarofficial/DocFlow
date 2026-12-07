@@ -37,6 +37,10 @@ When selection is ambiguous, DocFlow saves `ambiguous_payment_context`, withhold
 
 After development, rerun the held-out comparison with `uv run --locked python -m evaluation.compare_fallback --current-payment --output-dir /tmp/docflow-m3.4`. The runner checks the original digest and generates the [M3.4 comparison](M3.4-COMPARISON.md) and per-case JSON. Running without the flag reproduces the M3.3 snapshot.
 
+## M3.5 deterministic guard validation
+
+Run `uv run --locked python -m evaluation.validate_guard --output-dir /tmp/docflow-m3.5` from the repository root. The runner verifies the frozen M3.5 and original M3.1 manifest digests before scoring. It writes the eight new PDFs, `labels.json`, `observations.json`, and a [per-layout report](M3.5-GUARD-VALIDATION.md). The cashier counterfoil and remittance advice cases cover clear current payments, history, unresolved or split items, and a non-INR payment. The eight original billing statements run as a separate regression cohort. Each PDF uses the normal default version 3 extractor and the same independent fee check.
+
 ## Release evidence
 Separate data by layout/source template to avoid overly similar training/development and test examples. Hold out a layout for the AI comparison; include ambiguous values, missing fields, non-INR, and simulated provider failures. Report denominator, field exact match, incorrect non-null extraction rate, and manual-review rate for rules-only versus fallback. Record latency and model calls per submission if measured. An AI improvement must not increase unsupported acceptance; if the baseline wins, retain it as the default. Report synthetic dataset limitations; never imply production accuracy.
 
