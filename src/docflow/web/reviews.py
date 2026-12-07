@@ -2,11 +2,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, cast
 from urllib.parse import urlencode
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from docflow.application.reviews import (
     CheckResult,
@@ -14,6 +15,9 @@ from docflow.application.reviews import (
     InboxCursor,
     InboxItem,
     InvalidNote,
+    ReplacementAlreadyUploaded,
+    ReplacementIneligible,
+    ReplacementLink,
     ReviewConflict,
     ReviewDetail,
     Reviewer,
@@ -21,10 +25,15 @@ from docflow.application.reviews import (
     Reviews,
     ReviewState,
 )
-from docflow.application.submissions import SubmissionNotFound
+from docflow.application.submissions import (
+    IdempotencyConflict,
+    InvalidReceipt,
+    ReceiptLimitExceeded,
+    SubmissionNotFound,
+)
 from docflow.web.reviewer_context import LocalReviewerContext
 from docflow.web.routes import templates
-from docflow.web.uploads import RequestError
+from docflow.web.uploads import RequestError, read_replacement_upload
 from docflow.web.views import SubmissionView
 
 PAGE_SIZE = 20
@@ -62,6 +71,14 @@ class ReviewView:
     review_state: ReviewState
     revision: int
     history: tuple[ReviewEvent, ...]
+    replaces: ReplacementLink | None
+    replacements: tuple[ReplacementLink, ...]
+
+    @property
+    def can_upload_replacement(self) -> bool:
+        return self.review_state == "replacement_requested" and all(
+            link.request_revision != self.revision for link in self.replacements
+        )
 
     @classmethod
     def from_detail(cls, detail: ReviewDetail) -> "ReviewView":
@@ -70,6 +87,8 @@ class ReviewView:
             detail.position.state,
             detail.position.revision,
             detail.history,
+            detail.replaces,
+            detail.replacements,
         )
 
 
@@ -205,6 +224,79 @@ def router_for(reviews: Reviews, context: LocalReviewerContext) -> APIRouter:
         response.headers.update(NO_STORE)
         return event
 
+    @router.post(
+        "/v1/submissions/{submission_id}/replacements",
+        status_code=201,
+        response_model=SubmissionView,
+        responses={200: {"model": SubmissionView}},
+        openapi_extra={
+            "parameters": [
+                {
+                    "name": "Idempotency-Key",
+                    "in": "header",
+                    "required": True,
+                    "schema": {"type": "string", "maxLength": 128},
+                }
+            ],
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "multipart/form-data": {
+                        "schema": {
+                            "type": "object",
+                            "required": ["expected_revision", "receipt"],
+                            "properties": {
+                                "expected_revision": {"type": "integer", "minimum": 0},
+                                "receipt": {"type": "string", "format": "binary"},
+                            },
+                        },
+                    }
+                },
+            },
+        },
+    )
+    async def upload_replacement(
+        request: Request,
+        response: Response,
+        submission_id: str,
+        reviewer: Annotated[Reviewer, Depends(context.resolve)],
+    ) -> SubmissionView:
+        original_id = _submission_id(submission_id)
+        key = request.headers.get("Idempotency-Key", "")
+        revision, pdf = await read_replacement_upload(request, key)
+        try:
+            result, created = await run_in_threadpool(
+                reviews.replace, reviewer, original_id, revision, key, pdf
+            )
+        except SubmissionNotFound:
+            raise _not_found() from None
+        except IdempotencyConflict:
+            raise RequestError(
+                409, "idempotency_conflict", "This upload key already belongs to different input."
+            ) from None
+        except ReviewConflict:
+            raise RequestError(
+                409, "stale_review", "Another decision was saved. Refresh to see the latest state."
+            ) from None
+        except ReplacementIneligible:
+            raise RequestError(
+                409, "replacement_not_requested", "This attempt has no active replacement request."
+            ) from None
+        except ReplacementAlreadyUploaded:
+            raise RequestError(
+                409,
+                "replacement_already_uploaded",
+                "A replacement was already uploaded. Refresh to open it.",
+            ) from None
+        except InvalidReceipt as exc:
+            raise RequestError(422, "invalid_pdf", str(exc), "receipt") from None
+        except ReceiptLimitExceeded as exc:
+            raise RequestError(413, "receipt_limit", str(exc), "receipt") from None
+        response.status_code = 201 if created else 200
+        response.headers.update(NO_STORE)
+        response.headers["Location"] = str(request.url_for("get_review", submission_id=result.id))
+        return SubmissionView.from_result(result)
+
     @router.get("/review", response_class=HTMLResponse)
     def inbox(
         request: Request,
@@ -265,6 +357,7 @@ def router_for(reviews: Reviews, context: LocalReviewerContext) -> APIRouter:
                 "view": view,
                 "submission": view.submission,
                 "stale": stale,
+                "replacement_key": uuid4() if view.can_upload_replacement else None,
                 "state_labels": STATE_LABELS,
                 "decision_labels": DECISION_LABELS,
             },

@@ -8,7 +8,7 @@ from httpx2 import Response
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.engine import URL
 
-from docflow.application.submissions import Intake, Registration, Result
+from docflow.application.submissions import Intake, ReceiptChecks, Registration, Result
 from docflow.infrastructure.db.submissions import Postgres, PostgresTransaction
 from docflow.infrastructure.extraction.pdf import EXTRACTOR_VERSION, extract_receipt
 from docflow.main import DEMO_PROVIDER_NAMESPACE, DEMO_WORKSPACE, create_app
@@ -111,9 +111,7 @@ def test_workspace_and_provider_namespaces_are_independent(database: URL) -> Non
         def attempt(workspace: str, provider: str, owner: str, key: str) -> Result:
             intake = Intake(
                 Postgres(engine, workspace).transaction,
-                extract_receipt,
-                EXTRACTOR_VERSION,
-                provider,
+                ReceiptChecks(extract_receipt, EXTRACTOR_VERSION, provider),
             )
             result, created = intake.submit(
                 Registration(owner, FIELDS["event_id"], FIELDS["ticket_category"]),

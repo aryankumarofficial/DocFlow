@@ -61,6 +61,10 @@ uv run --locked uvicorn --factory docflow.main:create_app --host 127.0.0.1 --por
 
 Open `http://127.0.0.1:3000/review` and use the username `demo-reviewer` with that password. Keep the reviewer listener on loopback for direct access from the same machine. The demo setting grants one fixed reviewer account in the `demo` workspace. Leave the password unset for intake-only mode. Downgrading below `0003_reviewer_decisions` removes review state and audit history from the database.
 
+To demonstrate a replacement, submit the synthetic mismatch sample, open it in the reviewer inbox, and save Request replacement with a note. Upload the matching sample from the original detail. Approve the new attempt and use Linked attempts to see the original result and request. Reopen the new attempt from the original's replacement link.
+
+Apply `0005_replacement_links` before starting the M2.3 app. Existing replacement requests can be fulfilled after upgrading. A downgrade below that revision removes the links and keeps the attempts and decisions. Use a pre-upgrade backup or a fresh disposable synthetic database if reverting the app, since older versions treat saved replacement attempts as ordinary intake records.
+
 ## Verification
 
 Install Chromium using the locked Playwright version. On a Linux runner that also needs browser system libraries, use `uv run --locked playwright install --with-deps chromium`.

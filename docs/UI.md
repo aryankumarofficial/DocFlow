@@ -16,4 +16,10 @@ With local review enabled, the receipt result links to the reviewer inbox at `/r
 
 A reused payment reference appears as a finding on the flagged receipt and in its reviewer detail. The expandable reference excerpt shows the current receipt’s page and text.
 
-Reviewer controls are limited to direct local synthetic use. Public release and replacement uploads are later work.
+Reviewer controls are limited to direct local synthetic use.
+
+## M2.3 local replacement upload
+
+After a reviewer saves Request replacement, the original attempt shows an Upload replacement form for that revision. The form takes one PDF and shows an inline error on validation failure. If the response is lost, submitting the same PDF from the open form reuses its upload key. Refreshing after a successful upload shows the replacement link.
+
+A successful upload opens the new attempt in the reviewer desk with its own findings, evidence, and Pending decision state. Linked attempts lets the reviewer return to the original and follow a replacement by request revision. The original detail still shows the saved result and decision history. A fulfilled request hides its upload form. A later request decision on the same attempt can open a new upload slot.

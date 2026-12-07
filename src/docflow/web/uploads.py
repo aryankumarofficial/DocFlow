@@ -42,7 +42,9 @@ async def _bounded_body(request: Request) -> AsyncGenerator[bytes, None]:
 
 
 @asynccontextmanager
-async def _multipart(request: Request) -> AsyncGenerator[FormData, None]:
+async def _multipart(
+    request: Request, fields: tuple[str, ...], invalid_message: str
+) -> AsyncGenerator[FormData, None]:
     content_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
     if content_type != "multipart/form-data":
         raise RequestError(
@@ -51,26 +53,34 @@ async def _multipart(request: Request) -> AsyncGenerator[FormData, None]:
 
     try:
         form = await MultiPartParser(
-            request.headers, _bounded_body(request), max_files=1, max_fields=3, max_part_size=4096
+            request.headers,
+            _bounded_body(request),
+            max_files=1,
+            max_fields=len(fields),
+            max_part_size=4096,
         ).parse()
     except MultiPartException:
-        raise RequestError(
-            422, "invalid_form", "Provide the three registration fields and one PDF."
-        ) from None
+        raise RequestError(422, "invalid_form", invalid_message) from None
     try:
+        if set(form) - {*fields, "receipt"}:
+            raise RequestError(422, "invalid_form", "The upload contains an unexpected field.")
         yield form
     finally:
         await form.close()
 
 
-async def read_upload(request: Request, key: str) -> tuple[Registration, bytes]:
+def _validate_key(key: str) -> None:
     if not KEY.fullmatch(key):
         raise RequestError(
             422, "invalid_field", "Provide a valid Idempotency-Key.", "Idempotency-Key"
         )
-    async with _multipart(request) as form:
-        if set(form) - {*REGISTRATION_FIELDS, "receipt"}:
-            raise RequestError(422, "invalid_form", "The upload contains an unexpected field.")
+
+
+async def read_upload(request: Request, key: str) -> tuple[Registration, bytes]:
+    _validate_key(key)
+    async with _multipart(
+        request, REGISTRATION_FIELDS, "Provide the three registration fields and one PDF."
+    ) as form:
         values = []
         for field in REGISTRATION_FIELDS:
             parts = form.getlist(field)
@@ -83,13 +93,32 @@ async def read_upload(request: Request, key: str) -> tuple[Registration, bytes]:
                     422, "invalid_field", "Use 1–64 letters, digits, underscores or hyphens.", field
                 )
             values.append(parts[0])
-        receipts = form.getlist("receipt")
-        if len(receipts) != 1 or not isinstance(receipts[0], UploadFile):
-            raise RequestError(422, "invalid_field", "Choose one PDF receipt.", "receipt")
-        receipt = receipts[0]
-        if receipt.content_type not in {"application/pdf", "application/octet-stream"}:
-            raise RequestError(415, "unsupported_media", "Choose a PDF receipt.", "receipt")
-        data = await receipt.read(MAX_RECEIPT_BYTES + 1)
-        if len(data) > MAX_RECEIPT_BYTES:
-            raise RequestError(413, "receipt_limit", "The receipt exceeds 5 MB.", "receipt")
-        return Registration(*values), data
+        return Registration(*values), await _read_receipt(form)
+
+
+async def read_replacement_upload(request: Request, key: str) -> tuple[int, bytes]:
+    _validate_key(key)
+    field = "expected_revision"
+    async with _multipart(request, (field,), "Provide the request revision and one PDF.") as form:
+        parts = form.getlist(field)
+        if (
+            len(parts) != 1
+            or not isinstance(parts[0], str)
+            or not re.fullmatch(r"[0-9]{1,10}", parts[0])
+            or int(parts[0]) > 2_147_483_647
+        ):
+            raise RequestError(422, "invalid_field", "Provide a valid request revision.", field)
+        return int(parts[0]), await _read_receipt(form)
+
+
+async def _read_receipt(form: FormData) -> bytes:
+    receipts = form.getlist("receipt")
+    if len(receipts) != 1 or not isinstance(receipts[0], UploadFile):
+        raise RequestError(422, "invalid_field", "Choose one PDF receipt.", "receipt")
+    receipt = receipts[0]
+    if receipt.content_type not in {"application/pdf", "application/octet-stream"}:
+        raise RequestError(415, "unsupported_media", "Choose a PDF receipt.", "receipt")
+    data = await receipt.read(MAX_RECEIPT_BYTES + 1)
+    if len(data) > MAX_RECEIPT_BYTES:
+        raise RequestError(413, "receipt_limit", "The receipt exceeds 5 MB.", "receipt")
+    return data

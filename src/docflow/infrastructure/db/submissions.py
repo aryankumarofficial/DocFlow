@@ -66,6 +66,15 @@ reference_claims = sa.table(
 )
 
 
+replacement_links = sa.table(
+    "replacement_links",
+    sa.column("workspace_id"),
+    sa.column("original_id", sa.Uuid()),
+    sa.column("request_revision"),
+    sa.column("replacement_id", sa.Uuid()),
+)
+
+
 @dataclass(frozen=True)
 class Postgres:
     engine: Engine
@@ -168,21 +177,22 @@ class PostgresTransaction:
                 ],
             )
 
-    def by_key(self, key: str) -> SavedAttempt:
+    def by_key(self, key: str) -> SavedAttempt | None:
         # At READ COMMITTED this statement sees the winner after ON CONFLICT waits for commit.
         row = (
             self.connection.execute(self._results().where(submissions.c.idempotency_key == key))
             .mappings()
-            .one()
-        )
-        return SavedAttempt(row["fingerprint"], self._restore(row))
-
-    def by_id(self, submission_id: UUID) -> Result | None:
-        row = (
-            self.connection.execute(self._results().where(submissions.c.id == submission_id))
-            .mappings()
             .one_or_none()
         )
+        return SavedAttempt(row["fingerprint"], self._restore(row)) if row is not None else None
+
+    def by_id(self, submission_id: UUID, *, include_replacements: bool = False) -> Result | None:
+        query = self._results().where(submissions.c.id == submission_id)
+        if not include_replacements:
+            query = query.where(
+                ~sa.exists().where(replacement_links.c.replacement_id == submissions.c.id)
+            )
+        row = self.connection.execute(query).mappings().one_or_none()
         return self._restore(row) if row is not None else None
 
     def _results(self) -> sa.Select[tuple[object, ...]]:

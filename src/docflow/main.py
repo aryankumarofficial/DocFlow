@@ -8,7 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import URL
 
 from docflow.application.reviews import Reviewer, Reviews
-from docflow.application.submissions import Intake
+from docflow.application.submissions import Intake, ReceiptChecks
 from docflow.infrastructure.db.reviews import PostgresReviews
 from docflow.infrastructure.db.settings import postgres_url
 from docflow.infrastructure.db.submissions import Postgres
@@ -31,12 +31,12 @@ def create_app(database_url: URL | None = None) -> FastAPI:
     engine = create_engine(
         database_url or postgres_url(), isolation_level="READ COMMITTED", hide_parameters=True
     )
-    intake = Intake(
-        Postgres(engine, DEMO_WORKSPACE).transaction,
+    checks = ReceiptChecks(
         extract_receipt,
         EXTRACTOR_VERSION,
         provider_namespace=DEMO_PROVIDER_NAMESPACE,
     )
+    intake = Intake(Postgres(engine, DEMO_WORKSPACE).transaction, checks)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -50,6 +50,8 @@ def create_app(database_url: URL | None = None) -> FastAPI:
         Reviewer(DEMO_WORKSPACE, "demo-reviewer"), os.environ.get("DOCFLOW_LOCAL_REVIEW_PASSWORD")
     )
     app.include_router(router_for(intake, context.is_available))
-    app.include_router(review_router_for(Reviews(PostgresReviews(engine).transaction), context))
+    app.include_router(
+        review_router_for(Reviews(PostgresReviews(engine).transaction, checks), context)
+    )
     app.add_exception_handler(RequestError, request_error_handler)
     return app

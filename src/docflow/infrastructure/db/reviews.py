@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Engine
 
 from docflow.application.reviews import (
     OUTCOMES,
@@ -14,16 +14,17 @@ from docflow.application.reviews import (
     Decision,
     InboxCursor,
     InboxItem,
+    ReplacementLink,
     Reviewer,
     ReviewEvent,
     ReviewPosition,
     ReviewState,
 )
-from docflow.application.submissions import Result
 from docflow.infrastructure.db.submissions import (
     PostgresTransaction,
     checks,
     extractions,
+    replacement_links,
     submissions,
 )
 
@@ -51,10 +52,7 @@ class PostgresReviews:
 
 
 @dataclass(frozen=True)
-class PostgresReviewTransaction:
-    connection: Connection
-    workspace_id: str
-
+class PostgresReviewTransaction(PostgresTransaction):
     def inbox(
         self,
         result: CheckResult | None,
@@ -103,8 +101,27 @@ class PostgresReviewTransaction:
         row = self.connection.execute(query).one_or_none()
         return ReviewPosition(*row) if row is not None else None
 
-    def saved_result(self, submission_id: UUID) -> Result | None:
-        return PostgresTransaction(self.connection, self.workspace_id).by_id(submission_id)
+    def replacement_links(self, submission_id: UUID) -> tuple[ReplacementLink, ...]:
+        links = replacement_links.c
+        query = (
+            sa.select(links.original_id, links.request_revision, links.replacement_id)
+            .where(
+                links.workspace_id == self.workspace_id,
+                sa.or_(links.original_id == submission_id, links.replacement_id == submission_id),
+            )
+            .order_by(links.request_revision.desc())
+        )
+        return tuple(ReplacementLink(*row) for row in self.connection.execute(query))
+
+    def link_replacement(self, link: ReplacementLink) -> None:
+        self.connection.execute(
+            sa.insert(replacement_links).values(
+                workspace_id=self.workspace_id,
+                original_id=link.original_id,
+                request_revision=link.request_revision,
+                replacement_id=link.replacement_id,
+            )
+        )
 
     def history(self, submission_id: UUID, through_revision: int) -> tuple[ReviewEvent, ...]:
         # A concurrent decision may commit after position() under READ COMMITTED.
