@@ -1,0 +1,7 @@
+# Privacy and security checklist
+
+- Use synthetic demo docs only; avoid real bank/customer data, logos, or genuine reference numbers. No uploaded raw PDFs retained by default. Keep only minimized evidence and metadata; demo data should be reset or expire. If originals become necessary, choose authenticated private object storage, bound reads to owner/workspace, and document retention and deletion.
+- Treat documents, model output, callbacks, and logs as untrusted. Enforce file type, file size, page count and parsing resource limits; fail closed on ambiguous data. Escape excerpts in templates. Use parameterized queries, CSRF protection where cookies are used, and safe download rules.
+- Use authorized actor/workspace scope on queries, references, and actions. Don't expose a shared mutation console. Before public writable use, test authorization and isolation; otherwise use read-only samples.
+- Store secrets in environment/secret settings; commit only placeholders. Redact extracts and references from logs, avoid web exposure of diagnostic details, and mask example identifiers in screenshots. Use network deadlines and bounded model spend.
+- Never label paperwork acceptance as payment settlement. Do not publish, connect live accounts, or run migrations against production without approval. Before external launch add retention settings, access review, incident contact, backup/restore verification, dependency update process, and an agreed model-data policy.
