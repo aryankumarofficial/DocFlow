@@ -14,4 +14,6 @@ With local review enabled, the receipt result links to the reviewer inbox at `/r
 
 `/review/{id}` shows the saved expected and observed amounts side by side, expandable page-numbered excerpts, findings, current human review state, and decision history. Choose Approve, Reject, or Request replacement. The last two require a note. A stale decision reloads the detail with the latest state and history for the reviewer to read before choosing again. The same paperwork-only settlement notice appears on the receipt and review screens.
 
+A reused payment reference appears as a finding on the flagged receipt and in its reviewer detail. The expandable reference excerpt shows the current receipt’s page and text.
+
 Reviewer controls are limited to direct local synthetic use. Public release and replacement uploads are later work.

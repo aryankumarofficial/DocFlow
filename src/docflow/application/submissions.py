@@ -65,6 +65,11 @@ class Transaction(Protocol):
 
     def resolve_fee(self, registration: Registration) -> Fee | None: ...
 
+    def claim_reference(
+        self, provider_namespace: str, reference: str, external_registration_id: str
+    ) -> bool:
+        """Return whether the current registration owns the reference."""
+
     def save(self, result: Result) -> None: ...
 
     def by_id(self, submission_id: UUID) -> Result | None: ...
@@ -75,6 +80,7 @@ class Intake:
     transaction: Callable[[], AbstractContextManager[Transaction]]
     extract: Callable[[bytes], Receipt]
     extractor_version: int
+    provider_namespace: str
 
     def submit(self, registration: Registration, key: str, pdf: bytes) -> tuple[Result, bool]:
         fields = json.dumps(
@@ -101,6 +107,14 @@ class Intake:
                 raise UnknownFee
             receipt = self.extract(pdf)
             findings = check_receipt(fee, receipt)
+            if receipt.reference is not None and not store.claim_reference(
+                self.provider_namespace, receipt.reference, registration.external_registration_id
+            ):
+                findings += (
+                    Finding(
+                        "reused_reference", "reference", evidence=receipt.evidence["reference"]
+                    ),
+                )
             outcome = "needs_review" if findings else "checks_passed"
             result = Result(
                 submission_id, registration, fee, receipt, findings, outcome, self.extractor_version

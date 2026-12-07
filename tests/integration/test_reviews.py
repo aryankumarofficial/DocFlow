@@ -41,12 +41,13 @@ def sql(database: URL) -> Iterator[Connection]:
 
 
 def submit(client: TestClient, *, mismatch: bool = False) -> Response:
-    lines = ("Amount paid: INR 349.00", MATCH[1]) if mismatch else MATCH
+    fixture_id = uuid4().hex
+    amount = "Amount paid: INR 349.00" if mismatch else MATCH[0]
     response = upload(
         client,
         str(uuid4()),
-        pdf_bytes(lines),
-        fields=FIELDS | {"external_registration_id": f"SYNTH-{uuid4().hex}"},
+        pdf_bytes((amount, f"Payment reference: {fixture_id}")),
+        fields=FIELDS | {"external_registration_id": f"SYNTH-{fixture_id}"},
     )
     assert response.status_code == 201, response.text
     return response

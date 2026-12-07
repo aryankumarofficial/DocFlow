@@ -11,7 +11,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 
 from docflow.main import create_app
-from tests.synthetic import MATCH
+from tests.synthetic import MATCH, pdf_bytes
 
 REVIEW_PASSWORD = "synthetic-browser-review-password"
 
@@ -168,4 +168,36 @@ def test_browser_upload_to_audited_review_decision(server: str) -> None:
         expect(stale_page.get_by_text("Current state: Replacement requested")).to_be_visible()
         stale_history = stale_page.get_by_role("list", name="Decisions, newest first")
         expect(stale_history.get_by_role("listitem")).to_have_count(1)
+        browser.close()
+
+
+@pytest.mark.parametrize("server", [REVIEW_PASSWORD], indirect=True)
+def test_browser_shows_reused_reference_in_reviewer_desk(server: str) -> None:
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_EXECUTABLE"))
+        page = browser.new_page(
+            http_credentials={"username": "demo-reviewer", "password": REVIEW_PASSWORD}
+        )
+        reference_line = "Payment reference: BROWSER-REUSE"
+        receipt = pdf_bytes((MATCH[0],), (reference_line,))
+        for registration in ("SYNTH-BROWSER-OWNER", "SYNTH-BROWSER-REUSE"):
+            page.goto(server)
+            page.get_by_label("Registration ID").fill(registration)
+            page.get_by_label("PDF receipt").set_input_files(
+                {"name": "reuse.pdf", "mimeType": "application/pdf", "buffer": receipt}
+            )
+            page.get_by_role("button", name="Check receipt").click()
+            expect(page.get_by_role("heading", name="Receipt result")).to_be_visible()
+        expect(page.get_by_role("heading", name="Needs review")).to_be_visible()
+        page.get_by_role("link", name="Reviewer inbox").click()
+        page.get_by_label("Automated result").select_option("needs_review")
+        page.get_by_role("button", name="Apply filters").click()
+        page.get_by_role("link", name="SYNTH-BROWSER-REUSE").click()
+
+        finding = "This payment reference also appears on a receipt for a different registration."
+        expect(page.get_by_text(finding, exact=True)).to_be_visible()
+        expect(page.get_by_text("SYNTH-BROWSER-OWNER")).to_have_count(0)
+        page.get_by_text("Payment reference (page 2)", exact=True).click()
+        expect(page.get_by_text(reference_line, exact=True)).to_be_visible()
+        expect(page.get_by_text("Payment settlement has not been verified.")).to_be_visible()
         browser.close()

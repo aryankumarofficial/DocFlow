@@ -19,6 +19,7 @@ from docflow.web.routes import request_error_handler, router_for
 from docflow.web.uploads import RequestError
 
 DEMO_WORKSPACE = "demo"
+DEMO_PROVIDER_NAMESPACE = "training-demo"
 
 
 def create_app(database_url: URL | None = None) -> FastAPI:
@@ -31,7 +32,10 @@ def create_app(database_url: URL | None = None) -> FastAPI:
         database_url or postgres_url(), isolation_level="READ COMMITTED", hide_parameters=True
     )
     intake = Intake(
-        Postgres(engine, DEMO_WORKSPACE).transaction, extract_receipt, EXTRACTOR_VERSION
+        Postgres(engine, DEMO_WORKSPACE).transaction,
+        extract_receipt,
+        EXTRACTOR_VERSION,
+        provider_namespace=DEMO_PROVIDER_NAMESPACE,
     )
 
     @asynccontextmanager
