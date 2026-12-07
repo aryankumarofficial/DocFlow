@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}DocFlow{% endblock %}</title>
+  <style>
+    body { margin: 0; background: #f4f6fa; color: #14213b; font: 1rem/1.55 system-ui, sans-serif; }
+    main { max-width: 44rem; margin: 3rem auto; padding: 0 1rem; }
+    section { background: white; border: 1px solid #cbd4e1; border-radius: .75rem; padding: 1.4rem; }
+    h1, h2 { line-height: 1.2; }
+    h2 { font-size: 1.2rem; }
+    label { display: block; font-weight: 600; margin-top: 1rem; }
+    input, select, button { font: inherit; max-width: 100%; }
+    input:not([type=file]), select { box-sizing: border-box; width: 100%; padding: .45rem; }
+    button { display: block; margin-top: 1.2rem; padding: .6rem 1rem; border: 0;
+      border-radius: .35rem; background: #194493; color: white; cursor: pointer; }
+    button:disabled { opacity: .65; cursor: progress; }
+    a { color: #194493; }
+    :focus-visible { outline: 3px solid #aa5100; outline-offset: 3px; }
+    dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 1rem; }
+    dt { font-weight: 600; }
+    dd { margin: 0; overflow-wrap: anywhere; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    [role=alert] { color: #921c28; }
+  </style>
+</head>
+<body>
+  <main>{% block content %}{% endblock %}</main>
+</body>
+</html>
