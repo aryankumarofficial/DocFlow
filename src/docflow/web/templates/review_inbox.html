@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Reviewer inbox | DocFlow{% endblock %}
+{% block content %}
+<h1>Reviewer inbox</h1>
+{% if error %}
+<p role="alert">{{ error }}</p>
+<p><a href="/review">Open reviewer inbox</a></p>
+{% else %}
+<form method="get" action="/review">
+  <label for="result">Automated result</label>
+  <select name="result" id="result">
+    <option value="">All results</option>
+    {% for value, label in check_labels.items() %}
+    <option value="{{ value }}"{% if value == result %} selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <label for="review_state">Review state</label>
+  <select name="review_state" id="review_state">
+    <option value="">All states</option>
+    {% for value, label in state_labels.items() %}
+    <option value="{{ value }}"{% if value == review_state %} selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <button type="submit">Apply filters</button>
+  <p id="inbox-progress" role="status"></p>
+</form>
+{% if page.items %}
+  {% for item in page.items %}
+  <section class="inbox-item">
+    <h2><a href="/review/{{ item.id }}">{{ item.external_registration_id }}</a></h2>
+    <dl>
+      <div><dt>Event</dt><dd>{{ item.event_id }}</dd></div>
+      <div><dt>Automated result</dt><dd>{{ check_labels[item.result] }}</dd></div>
+      <div><dt>Findings</dt><dd>{{ item.findings_count }}</dd></div>
+      <div><dt>Review state</dt><dd>{{ state_labels[item.review_state] }}</dd></div>
+    </dl>
+  </section>
+  {% endfor %}
+  {% if next_url %}<p><a rel="next" href="{{ next_url }}">Next page</a></p>{% endif %}
+{% else %}
+<p>No submissions match these filters.</p>
+{% endif %}
+<p><a href="/">Upload a receipt</a></p>
+<script>
+  const showProgress = () => {
+    document.getElementById("inbox-progress").textContent = "Loading submissions…";
+  };
+  document.querySelector("form").addEventListener("submit", showProgress);
+  document.querySelector('a[rel="next"]')?.addEventListener("click", showProgress);
+  window.addEventListener("pageshow", () => {
+    document.getElementById("inbox-progress").textContent = "";
+  });
+</script>
+{% endif %}
+{% endblock %}

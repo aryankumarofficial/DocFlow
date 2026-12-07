@@ -23,6 +23,7 @@ class RequestError(Exception):
     code: str
     message: str
     field: str | None = None
+    headers: dict[str, str] | None = None
 
     def payload(self) -> dict[str, str]:
         error = {"code": self.code, "message": self.message, "request_id": str(uuid4())}

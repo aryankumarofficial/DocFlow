@@ -6,9 +6,10 @@ One FastAPI service uses Postgres. Routes and templates call the application use
 
 | Path | Responsibility |
 |---|---|
-| `src/docflow/main.py` | Application factory and server-selected demo workspace |
-| `src/docflow/web/` | HTTP validation, API response, Jinja upload and result pages |
+| `src/docflow/main.py` | Application factory and server-selected demo workspace and actor |
+| `src/docflow/web/` | HTTP validation, local reviewer context, API responses, and Jinja pages |
 | `src/docflow/application/submissions.py` | Intake, fingerprinting, replay, and saved-read use cases |
+| `src/docflow/application/reviews.py` | Workspace-scoped inbox, saved review detail, and decision rules |
 | `src/docflow/domain/registration.py` | Fee and receipt values, evidence, and deterministic checks |
 | `src/docflow/infrastructure/db/` | Postgres settings, queries, and transaction adapter |
 | `src/docflow/infrastructure/extraction/pdf.py` | Bounded PDF text extraction and evidence matching |
@@ -23,6 +24,12 @@ For a new claim the server selects the highest fee version from `workflow_config
 
 `submissions` holds the workspace, registration and selection fields, retry metadata, and creation timestamp. `extraction_results` holds the resolved fee snapshot (workflow, version, integer minor amount, and currency), extractor version, extracted values, bounded evidence, and outcome. `check_results` preserves ordered findings and their evidence. Fee changes create a new version and saved results retain their original fee. The raw PDF, filename, and full page text are transient. Only matched evidence excerpts and processing metadata are retained. Saved reads scope the submission by server workspace and attach the saved extraction and findings.
 
+## M2.1 review persistence
+
+The review adapter scopes inbox, position, evidence, and history queries by the server-resolved workspace. Inbox pages use a keyset cursor on the indexed workspace, creation time, and submission ID. Review detail reuses the M1 result loader and reads audit entries only through the revision returned with the current position.
+
+Migration `0003_reviewer_decisions` initializes existing and new submissions at `pending`, revision `0`. A decision locks the scoped submission row, compares the expected revision, and updates the review position and inserts the audit entry in one transaction. A competing request waits for the row lock and compares against the committed revision. Audit rows are keyed by submission and revision. A database trigger blocks updates, deletes, and truncation of review history. Evidence and findings remain in the M1 tables and are read from their saved values.
+
 ## Subsequent milestones
 
-M2 adds reviewer actions in append-only history and handles cross-registration reference reuse within the same workspace and provider namespace. M3 may add a bounded extraction fallback based on evaluation results. See the [roadmap](ROADMAP.md).
+M2 remains open for cross-registration reference reuse within the same workspace and provider namespace, and the replacement upload flow. M3 may add a bounded extraction fallback based on evaluation results. See the [roadmap](ROADMAP.md).

@@ -1,4 +1,5 @@
 import logging
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -6,10 +7,14 @@ from fastapi import FastAPI
 from sqlalchemy import create_engine
 from sqlalchemy.engine import URL
 
+from docflow.application.reviews import Reviewer, Reviews
 from docflow.application.submissions import Intake
+from docflow.infrastructure.db.reviews import PostgresReviews
 from docflow.infrastructure.db.settings import postgres_url
 from docflow.infrastructure.db.submissions import Postgres
 from docflow.infrastructure.extraction.pdf import EXTRACTOR_VERSION, extract_receipt
+from docflow.web.reviewer_context import LocalReviewerContext
+from docflow.web.reviews import router_for as review_router_for
 from docflow.web.routes import request_error_handler, router_for
 from docflow.web.uploads import RequestError
 
@@ -37,6 +42,10 @@ def create_app(database_url: URL | None = None) -> FastAPI:
             engine.dispose()
 
     app = FastAPI(title="DocFlow", lifespan=lifespan)
-    app.include_router(router_for(intake))
+    context = LocalReviewerContext(
+        Reviewer(DEMO_WORKSPACE, "demo-reviewer"), os.environ.get("DOCFLOW_LOCAL_REVIEW_PASSWORD")
+    )
+    app.include_router(router_for(intake, context.is_available))
+    app.include_router(review_router_for(Reviews(PostgresReviews(engine).transaction), context))
     app.add_exception_handler(RequestError, request_error_handler)
     return app
