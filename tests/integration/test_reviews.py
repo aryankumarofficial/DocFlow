@@ -15,7 +15,13 @@ from docflow.application.reviews import ReviewPosition
 from docflow.infrastructure.db.reviews import PostgresReviewTransaction
 from docflow.main import create_app
 from tests.conftest import migrate, temporary_database
-from tests.current_payment_fixtures import competing_row, current_with_history
+from tests.current_payment_fixtures import (
+    competing_entries,
+    competing_row,
+    current_with_history,
+    explicit_current_panel,
+    short_with_superseded_copy,
+)
 from tests.integration.test_submissions import FIELDS, upload
 from tests.synthetic import MATCH, pdf_bytes
 
@@ -624,13 +630,42 @@ def test_migration_keeps_existing_replacement_request_uploadable(
 
 
 @pytest.mark.parametrize("as_replacement", [False, True], ids=["initial", "replacement"])
-@pytest.mark.parametrize("competing", [True, False], ids=["competing", "clean-current"])
+@pytest.mark.parametrize(
+    ("layout", "amount", "amount_evidence", "checks"),
+    [
+        ("competing-row", None, None, ["missing_field"] * 3 + ["ambiguous_payment_context"]),
+        (
+            "incomplete-competitor",
+            None,
+            None,
+            ["missing_field"] * 3 + ["ambiguous_payment_context"],
+        ),
+        ("clean-current", 49900, (2, MATCH[0]), []),
+        ("short-current", 34900, (2, "Amount received [INR 349.00]"), ["amount_mismatch"]),
+        ("current-panel", 49900, (1, "Received funds [INR 499.00]"), []),
+    ],
+)
 def test_current_payment_context_is_saved_and_replayed(
-    reviewer: TestClient, as_replacement: bool, competing: bool
+    reviewer: TestClient,
+    as_replacement: bool,
+    layout: str,
+    amount: int | None,
+    amount_evidence: tuple[int, str] | None,
+    checks: list[str],
 ) -> None:
     token = f"DEV-{uuid4().hex}"
     reference = f"Payment reference: {token}"
-    pdf = competing_row(reference) if competing else current_with_history(reference)
+    if layout == "competing-row":
+        pdf = competing_row(reference)
+    elif layout == "clean-current":
+        pdf = current_with_history(reference)
+    elif layout == "incomplete-competitor":
+        pdf = competing_entries(token, incomplete=True)
+    elif layout == "short-current":
+        pdf = short_with_superseded_copy(token, amount="349.00")
+    else:
+        assert layout == "current-panel"
+        pdf = explicit_current_panel(token)
     key = str(uuid4())
     if as_replacement:
         original = submit(reviewer, mismatch=True).json()
@@ -649,15 +684,20 @@ def test_current_payment_context_is_saved_and_replayed(
     assert replayed.json() == body
     saved = reviewer.get(first.headers["location"]).json()
     assert (saved["submission"] if as_replacement else saved) == body
-    if competing:
-        assert body["result"] == "needs_review"
-        assert body["checks"][-1]["code"] == "ambiguous_payment_context"
-        assert body["fields"]["reference"] is None
+    assert body["result"] == ("needs_review" if checks else "checks_passed")
+    assert [item["code"] for item in body["checks"]] == checks
+    assert body["fields"]["amount_minor"] == amount
+    if amount_evidence is None:
+        assert body["fields"] == dict.fromkeys(("amount_minor", "currency", "reference", "paid_on"))
         assert body["evidence"] == {}
     else:
-        assert body["result"] == "checks_passed"
         assert body["fields"]["reference"] == token
-        assert body["evidence"]["amount_minor"] == {"page": 2, "snippet": MATCH[0]}
+        page, snippet = amount_evidence
+        if layout == "short-current":
+            snippet += f"  Transfer trace [{token}]"
+            assert body["checks"][0]["expected_minor"] == 49900
+            assert body["checks"][0]["observed_minor"] == 34900
+        assert body["evidence"]["amount_minor"] == {"page": page, "snippet": snippet}
 
     other = upload(
         reviewer,
@@ -667,5 +707,14 @@ def test_current_payment_context_is_saved_and_replayed(
     )
     assert other.status_code == 201, other.text
     assert [item["code"] for item in other.json()["checks"]] == (
-        [] if competing else ["reused_reference"]
+        [] if amount is None else ["reused_reference"]
     )
+    if layout in {"short-current", "current-panel"}:
+        archived = upload(
+            reviewer,
+            str(uuid4()),
+            pdf_bytes((MATCH[0], f"Payment reference: OLD-{token}")),
+            fields=FIELDS | {"external_registration_id": f"ARCHIVE-{token}"},
+        )
+        assert archived.status_code == 201, archived.text
+        assert archived.json()["checks"] == []

@@ -33,3 +33,39 @@ CLEAN = pdf_bytes(
     ("Workshop receipt", "Registration fee: INR 499.00"),
     ("Amount paid: 499.00", "Currency: INR", REFERENCE),
 )
+
+
+def competing_entries(token: str = "000DeskA", *, incomplete: bool = False) -> bytes:
+    second_entry = (
+        ("Settlement memo pending",)
+        if incomplete
+        else ("Remittance credit [USD 19.75]", "Clearing key [000DeskB]")
+    )
+    return pdf_bytes(
+        ("Deposit listing", "Entry Alder / Candidate", PAID, f"Payment reference: {token}"),
+        ("Entry Birch / Candidate", *second_entry),
+    )
+
+
+def short_with_superseded_copy(token: str = "000DeskC", *, amount: str = "278.25") -> bytes:
+    return pdf_bytes(
+        ("Superseded copy / ledger export", PAID, f"Payment reference: OLD-{token}"),
+        (
+            "Entry overview / page 2 of 2",
+            "Entry Cedar / Applied",
+            f"Amount received [INR {amount}]  Transfer trace [{token}]",
+        ),
+    )
+
+
+def explicit_current_panel(token: str = "000DeskD") -> bytes:
+    return pdf_bytes(
+        ("Current transaction / payment panel", "Received funds [INR 499.00]"),
+        (
+            f"Payment trace [{token}]",
+            "---",
+            "Retained copy / previous export (superseded)",
+            "Amount paid: INR 239.75",
+            f"Payment reference: OLD-{token}",
+        ),
+    )

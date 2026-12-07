@@ -15,6 +15,9 @@ from tests.current_payment_fixtures import (
     PAID,
     REFERENCE,
     SPLIT_RECORDS,
+    competing_entries,
+    explicit_current_panel,
+    short_with_superseded_copy,
 )
 from tests.synthetic import pdf_bytes
 
@@ -25,6 +28,11 @@ FEE = Fee("training_registration_v1", 1, 49900, "INR")
     "pdf",
     [
         COMPETING_ROW,
+        competing_entries(),
+        competing_entries(incomplete=True),
+        pdf_bytes((PAID, REFERENCE), ("Remittance credit [USD 19.75]",)),
+        pdf_bytes(("Current payment", PAID, REFERENCE), ("Current payment", "Details pending")),
+        pdf_bytes(("Current payment", PAID, "Amount received [INR 250.00]", REFERENCE)),
         SPLIT_RECORDS,
         HISTORICAL_ONLY,
         pdf_bytes((PAID, "---", REFERENCE)),
@@ -34,6 +42,11 @@ FEE = Fee("training_registration_v1", 1, 49900, "INR")
     ],
     ids=[
         "competing-row",
+        "competing-entry-with-unfamiliar-labels",
+        "competing-entry-without-fields",
+        "unheaded-unfamiliar-payment",
+        "competing-current-heading-without-fields",
+        "supported-labels-disagree-in-current-record",
         "split-across-records",
         "only-historical",
         "separated-blocks",
@@ -125,3 +138,43 @@ def test_opt_in_can_recover_only_from_the_selected_current_record() -> None:
     recovered = ReceiptFallback(provider)(pdf)
     assert recovered.findings == check_receipt(FEE, recovered.receipt) == ()
     assert recovered.receipt.evidence["reference"] == Evidence(2, current_reference)
+
+
+def test_explicit_current_panel_uses_original_lines_across_pages() -> None:
+    result = extract_current_receipt(explicit_current_panel())
+    assert result.findings == check_receipt(FEE, result.receipt) == ()
+    assert result.receipt.reference == "000DeskD"
+    assert result.receipt.evidence == {
+        "amount_minor": Evidence(1, "Received funds [INR 499.00]"),
+        "currency": Evidence(1, "Received funds [INR 499.00]"),
+        "reference": Evidence(2, "Payment trace [000DeskD]"),
+    }
+
+
+def test_short_applied_entry_uses_shared_line_for_each_field() -> None:
+    result = extract_current_receipt(short_with_superseded_copy())
+    assert not result.findings
+    assert result.receipt.amount_minor == 27825
+    assert result.receipt.reference == "000DeskC"
+    evidence = Evidence(2, "Amount received [INR 278.25]  Transfer trace [000DeskC]")
+    assert result.receipt.evidence == dict.fromkeys(
+        ("amount_minor", "currency", "reference"), evidence
+    )
+    assert [(item.code, item.field) for item in check_receipt(FEE, result.receipt)] == [
+        ("amount_mismatch", "amount_minor"),
+    ]
+
+
+def test_bracketed_values_require_a_current_heading_and_supported_labels() -> None:
+    unmarked = extract_current_receipt(
+        pdf_bytes(("Amount received [INR 499.00]", "Transfer trace [000DeskE]"))
+    )
+    unsupported = extract_current_receipt(
+        pdf_bytes(("Current payment", "Total due [INR 499.00]", "Order number [000DeskE]"))
+    )
+    for result in (unmarked, unsupported):
+        assert result.receipt.readable
+        assert result.receipt.evidence == {}
+        assert result.receipt.amount_minor is None
+        assert result.receipt.currency is None
+        assert result.receipt.reference is None

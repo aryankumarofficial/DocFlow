@@ -11,6 +11,7 @@
   - [x] **M3.3** Frozen held-out [mock comparison](M3.3-COMPARISON.md) with guard and provider effects measured separately. Both baseline false passes persist.
   - [x] **M3.4** Current-payment review routing for initial and replacement uploads, with fresh development fixtures and a [frozen comparison](M3.4-COMPARISON.md).
   - [x] **M3.5** Evaluate the unchanged deterministic guard on [two new frozen layouts](M3.5-GUARD-VALIDATION.md) and rerun the original statement regression.
+  - [x] **M3.6** Improve current-payment selection and [score both frozen sets](STATUS.md#frozen-regressions).
 - [ ] **M4 — placement release.** Synthetic public demo; deployment and rollback documentation; verify cold-start path, accessibility, smoke cases and isolation; short demo recording and README screenshots.
 - [ ] **Later, only on demand.** Policy citations through RAG, one authenticated website integration, then a second document workflow to validate reusable configuration.
 
