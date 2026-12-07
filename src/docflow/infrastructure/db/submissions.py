@@ -57,6 +57,14 @@ checks = sa.table(
     sa.column("finding", JSONB()),
 )
 
+reference_claims = sa.table(
+    "payment_reference_claims",
+    sa.column("workspace_id"),
+    sa.column("provider_namespace"),
+    sa.column("reference"),
+    sa.column("external_registration_id"),
+)
+
 
 @dataclass(frozen=True)
 class Postgres:
@@ -106,6 +114,31 @@ class PostgresTransaction:
         )
         row = self.connection.execute(statement).first()
         return Fee(*row) if row is not None else None
+
+    def claim_reference(
+        self, provider_namespace: str, reference: str, external_registration_id: str
+    ) -> bool:
+        key = {
+            "workspace_id": self.workspace_id,
+            "provider_namespace": provider_namespace,
+            "reference": reference,
+        }
+        claim = (
+            insert(reference_claims)
+            .values(**key, external_registration_id=external_registration_id)
+            .on_conflict_do_nothing(index_elements=list(key))
+            .returning(reference_claims.c.reference)
+        )
+        if self.connection.execute(claim).scalar_one_or_none() is not None:
+            return True
+
+        # A new statement at READ COMMITTED sees the owner after any concurrent insert commits.
+        owner_matches = (
+            sa.select(reference_claims.c.external_registration_id == external_registration_id)
+            .select_from(reference_claims)
+            .filter_by(**key)
+        )
+        return bool(self.connection.execute(owner_matches).scalar_one())
 
     def save(self, result: Result) -> None:
         fee = result.fee

@@ -3,7 +3,11 @@ from typing import Literal
 
 EvidenceField = Literal["amount_minor", "currency", "reference"]
 FindingCode = Literal[
-    "unreadable_document", "missing_field", "amount_mismatch", "currency_mismatch"
+    "unreadable_document",
+    "missing_field",
+    "amount_mismatch",
+    "currency_mismatch",
+    "reused_reference",
 ]
 
 

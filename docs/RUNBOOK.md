@@ -29,6 +29,8 @@ $env:DATABASE_URL = "postgresql+psycopg://docflow:docflow@127.0.0.1:55432/docflo
 $env:TEST_DATABASE_URL = "postgresql+psycopg://docflow:docflow@127.0.0.1:55432/docflow_test"
 ```
 
+For an existing local database, stop intake before upgrading to `0004_payment_reference_claims` and restart with the updated application after the migration. This lets the backfill see all committed submissions before new intake uses the claim table. Downgrading below this migration drops the claim table and keeps saved results.
+
 Run the following in either shell:
 
 ```sh

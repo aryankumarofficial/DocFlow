@@ -20,6 +20,7 @@
       {% if check.code == "missing_field" %}<li>{{ labels[check.field] }} is missing or unsupported.</li>
       {% elif check.code == "amount_mismatch" %}<li>The receipt amount differs from the registration fee.</li>
       {% elif check.code == "currency_mismatch" %}<li>The receipt currency differs from the registration currency.</li>
+      {% elif check.code == "reused_reference" %}<li>This payment reference also appears on a receipt for a different registration.</li>
       {% elif check.code == "unreadable_document" %}<li>No readable text was found in this PDF.</li>
       {% endif %}
     {% endfor %}
