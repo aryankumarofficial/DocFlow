@@ -1,4 +1,5 @@
 from pathlib import Path
+from secrets import token_urlsafe
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,10 +12,16 @@ from tests.conftest import migrate, temporary_database
 from tests.integration.test_submissions import FIELDS, upload
 
 RECEIPTS = Path(__file__).resolve().parents[2] / "evaluation" / "v1_release"
-AUTH = ("demo-reviewer", "synthetic-stage-test")
 
 
-def test_staging_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def reviewer_auth() -> tuple[str, str]:
+    return "demo-reviewer", token_urlsafe(24)
+
+
+def test_staging_configuration(
+    monkeypatch: pytest.MonkeyPatch, reviewer_auth: tuple[str, str]
+) -> None:
     monkeypatch.delenv("DOCFLOW_MODE", raising=False)
     monkeypatch.delenv("DOCFLOW_LOCAL_REVIEW_PASSWORD", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
@@ -29,12 +36,14 @@ def test_staging_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://")
     with pytest.raises(RuntimeError, match="valid DATABASE_URL"):
         create_app()
-    monkeypatch.setenv("DOCFLOW_LOCAL_REVIEW_PASSWORD", AUTH[1])
+    monkeypatch.setenv("DOCFLOW_LOCAL_REVIEW_PASSWORD", reviewer_auth[1])
     with pytest.raises(RuntimeError, match="Remove DOCFLOW_LOCAL_REVIEW_PASSWORD"):
         create_app()
 
 
-def test_staging_routes_and_readiness(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_staging_routes_and_readiness(
+    monkeypatch: pytest.MonkeyPatch, reviewer_auth: tuple[str, str]
+) -> None:
     monkeypatch.setenv("DOCFLOW_MODE", "synthetic-read-only")
     monkeypatch.delenv("DOCFLOW_LOCAL_REVIEW_PASSWORD", raising=False)
     with temporary_database() as database:
@@ -76,8 +85,8 @@ def test_staging_routes_and_readiness(monkeypatch: pytest.MonkeyPatch) -> None:
                 "/v1/submissions/synthetic/review",
                 "/v1/submissions/synthetic/replacements",
             ):
-                assert app.get(path, auth=AUTH).status_code == 404
-                assert app.post(path, auth=AUTH).status_code == 404
+                assert app.get(path, auth=reviewer_auth).status_code == 404
+                assert app.post(path, auth=reviewer_auth).status_code == 404
             assert app.post("/").status_code == 405
 
             engine = create_engine(database)
@@ -91,9 +100,11 @@ def test_staging_routes_and_readiness(monkeypatch: pytest.MonkeyPatch) -> None:
                 engine.dispose()
 
 
-def test_private_walkthrough(database: URL, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_private_walkthrough(
+    database: URL, monkeypatch: pytest.MonkeyPatch, reviewer_auth: tuple[str, str]
+) -> None:
     monkeypatch.delenv("DOCFLOW_MODE", raising=False)
-    monkeypatch.setenv("DOCFLOW_LOCAL_REVIEW_PASSWORD", AUTH[1])
+    monkeypatch.setenv("DOCFLOW_LOCAL_REVIEW_PASSWORD", reviewer_auth[1])
     clean_pdf = (RECEIPTS / "portal-v1-clean.pdf").read_bytes()
     short_pdf = (RECEIPTS / "advice-v1-short-with-superseded-copy.pdf").read_bytes()
     ambiguous_pdf = (RECEIPTS / "advice-v1-two-candidates.pdf").read_bytes()
@@ -102,7 +113,7 @@ def test_private_walkthrough(database: URL, monkeypatch: pytest.MonkeyPatch) -> 
     with TestClient(
         create_local_app(database), base_url="http://127.0.0.1", client=("127.0.0.1", 50001)
     ) as app:
-        app.auth = AUTH
+        app.auth = reviewer_auth
         clean = upload(app, "synthetic-clean", clean_pdf, fields=FIELDS)
         assert clean.status_code == 201
         assert clean.json()["result"] == "checks_passed"

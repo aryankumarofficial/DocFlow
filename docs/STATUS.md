@@ -1,14 +1,15 @@
 # Current status
 
-**2026-12-08 · M4.1 prepared and rehearsed locally**
+**2026-12-08 · M4.1 Free-tier staging rehearsed locally**
 
 The branch `m4.1-staging-demo` starts at `c8e8bb2` on `main` after PR #11.
 The [placement walkthrough](PLACEMENT-DEMO.md) covers clean pass, fee mismatch, ambiguity,
 reference reuse, retry and reviewer replacement history with four frozen V1 PDFs.
 The separately mounted staging root presents those six synthetic examples. Extraction remains
 at deterministic version 5 with fallback disabled. The [Render Blueprint](../render.yaml) and
-[staging runbook](RUNBOOK.md#render-and-managed-postgres) cover managed Postgres, the migration
-seed, readiness and recovery.
+[staging runbook](RUNBOOK.md#render-and-managed-postgres) cover Render Free and Neon Free.
+Migrations and seed run from a private local shell before a manual Render deploy. The Render
+build and start commands contain no migration step.
 
 ## M4.1 local verification
 
@@ -36,9 +37,10 @@ git diff --check
   `render.yaml` locally with `PORT=13000`. A missing mode or a set reviewer password caused
   startup to exit before serving requests. With the staging mode set and no reviewer password
   configured, `GET /` rendered all six fixed synthetic examples, `GET /healthz` returned 200
-  and `GET /readyz` returned 503 until migration. Ran `uv run --locked --no-dev alembic upgrade head`
-  twice and `uv run --locked --no-dev alembic current`. Head was `0005_replacement_links` and
-  readiness returned 200. With the private reviewer's Basic auth supplied as a request header,
+  and `GET /readyz` returned 503 until migration. From a separate shell, ran
+  `uv run --locked alembic upgrade head` twice against the verified disposable database.
+  `alembic current` returned `0005_replacement_links (head)`, SQL confirmed all three seed
+  fees, and readiness returned 200. With the private reviewer's Basic auth supplied as a request header,
   `POST /` returned 405. The upload API, saved-result, reviewer, replacement, local sample
   and API docs paths returned 404. A multipart receipt submission to the upload API also
   returned 404. The separate direct loopback walkthrough still passed all six cases.
@@ -52,36 +54,35 @@ git diff --check
 
 ## Steps for the staging owner
 
-1. Review the M4.1 draft PR. After staging is approved, select the reviewed branch and
-   revision for staging.
-2. Create a dedicated Neon staging database and role in an appropriate region. Record the database
-   and role names and use the direct endpoint. Confirm database identity and login with a
-   PostgreSQL client using TLS verification. Take a private pre-release dump for an existing
-   staging database.
-3. In Render, create a Blueprint from the reviewed branch and use `render.yaml`. Confirm the
-   Starter plan, manual deploy setting, and `/readyz` health check. Enter `DATABASE_URL` using
-   the format in [the settings template](../.env.staging.example), with the actual URL-encoded
-   role credentials and verified TLS. Leave `DOCFLOW_LOCAL_REVIEW_PASSWORD` absent. Use the
-   staging factory specified by the Blueprint.
-4. Apply the Blueprint, then verify that the deploy is for the approved revision. Confirm the
-   pre-deploy migration completed and `alembic current` reports `0005_replacement_links (head)`.
-   Confirm the demo fee seeded at INR 499.00 and both health endpoints return 200.
-5. Repeat the [HTTP smoke](RUNBOOK.md#local-staging-smoke) against the hosted base URL. Open
-   `/` from a fresh session, check all six synthetic examples and keyboard navigation, and
-   verify that saved-result, intake, reviewer and replacement routes remain unavailable. Run
-   the private reviewer/workspace isolation checks on a disposable copy.
-   Confirm hosted cold start, TLS/direct database connectivity, secret handling and a restore
-   or compatible rollback on the managed setup. Record the deployed revision and results before
-   sharing. Capture the synthetic demo recording and README screenshots after approval.
+1. After staging is approved, select the reviewed PR revision. Create a dedicated database
+   and schema-owning role on Neon Free and record the direct host, database and role names.
+2. Verify the target against Neon with `psql` using TLS verification. In a private local
+   Bash shell, enter its direct TLS `DATABASE_URL` with the silent prompt in the
+   [Neon runbook](RUNBOOK.md#prepare-neon-free-locally). Use the
+   [placeholder format](../.env.staging.example) and keep the actual value out of output and commits.
+3. Run `uv run --locked alembic upgrade head` locally. Confirm `0005_replacement_links (head)`
+   with `uv run --locked alembic current` and check all three synthetic INR fee rows using
+   the runbook query. Unset the local `DATABASE_URL` after migration verification.
+4. Set `DATABASE_URL` in Render's secret settings. Confirm the service is Free, Auto-Deploy
+   is Off, the staging factory and `/readyz` are configured, and the reviewer password is
+   absent. Deploy the reviewed revision manually using the [Render runbook](RUNBOOK.md#deploy-manually-on-render-free).
+5. Check both health endpoints and the six examples. Repeat the [route smoke](RUNBOOK.md#local-staging-smoke)
+   against the hosted URL and record the [cold-start timing](RUNBOOK.md#hosted-cold-start)
+   and keyboard navigation results. Verify recovery into a fresh Neon Free database before sharing.
 
 ## Hosted verification pending
 
-- Render startup using the reviewed Blueprint and staging entry point.
-- Pre-deploy migrations and the synthetic fee seed on managed Postgres.
+- Render Free service configuration, manual deployment and startup using the staging entry point.
+- Local execution of migrations and verification of the synthetic fee seed against Neon Free.
 - Readiness from Render, including the managed database connection and expected schema revision.
 - Cold start and keyboard navigation on the hosted walkthrough.
 - Route isolation at the hosted URL, including upload, saved submissions, reviewer and
   replacement routes.
+- Recovery into a fresh Neon Free database. The restore was rehearsed on disposable Postgres.
+
+GitGuardian incident `42886412` flagged a literal confined to the new staging tests in
+the reviewed repository history. The revised tests generate a password per test.
+The scanning configuration is unchanged.
 
 **Next step:** Review the M4.1 draft PR. M4 remains open.
 

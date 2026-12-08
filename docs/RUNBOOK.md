@@ -81,11 +81,10 @@ Set `CHROMIUM_EXECUTABLE` to use a compatible existing Chromium. Keep `TEST_DATA
 
 ## Render and managed Postgres
 
-The [Blueprint](../render.yaml) uses a single Render web service with manual deploys and a
-pre-deploy command. The Starter plan is selected for pre-deploy command support. Use a
-dedicated Neon staging database with a direct endpoint and a dedicated role that owns the
-staging schema. [The setting template](../.env.staging.example) specifies the psycopg driver,
-TLS verification, and placeholders. Store the real DSN in Render's secret setting.
+Use one Render Free web service and a dedicated Neon Free staging database. The
+[Blueprint](../render.yaml) specifies the Free plan, manual deploys and the readiness path.
+Render installs locked runtime dependencies at build time and starts the read-only app.
+The operator runs migrations from a local shell before deployment.
 
 `docflow.staging:create_app` binds to the Render port and requires
 `DOCFLOW_MODE=synthetic-read-only`. Leave `DOCFLOW_LOCAL_REVIEW_PASSWORD` absent. Only the
@@ -94,24 +93,61 @@ synthetic walkthrough at `/` and the two health endpoints are served. Keep priva
 with a separate disposable database. Never route or tunnel the loopback desk through an
 HTTP proxy.
 
-### Startup, migration and seed
+### Prepare Neon Free locally
 
-Confirm the intended database and role before any migration. On an existing staging database,
-take a backup first using the procedure below. Render runs these commands from the repository
-root in this order:
+1. After staging is authorized, create a dedicated database and schema-owning role in a Neon
+   Free project. Record the direct host, database name and role. Select the direct endpoint in
+   Neon's connection dialog.
+2. Verify the target with a PostgreSQL client. In a private shell set `PGHOST`, `PGPORT`,
+   `PGDATABASE`, `PGUSER`, `PGSSLMODE=verify-full` and `PGSSLROOTCERT=system` with a
+   supporting client. Run the following and check the returned database and role against Neon.
+   Supply the password at the client prompt. Take a private backup first for an existing
+   staging database.
 
-```sh
-pip install uv==0.13.9
-uv sync --locked --no-dev
-uv run --locked --no-dev alembic upgrade head
-uv run --locked --no-dev uvicorn --factory docflow.staging:create_app --host 0.0.0.0 --port "$PORT"
-```
+   ```sh
+   psql -X -W -v ON_ERROR_STOP=1 -Atc 'SELECT current_database(), current_user'
+   ```
 
-`0002_seed_training_fees` seeds the demo workspace and the three fee configurations listed
-above. A fresh database uses `upgrade head` for both migration and seed. Run migrations once
-per release through the Blueprint pre-deploy command. Use `uv run --locked --no-dev alembic current`
-to confirm `0005_replacement_links (head)`. Leave the staging access path on the previous revision
-if migration fails. Inspect the database revision and logs before retrying.
+3. In a private Bash session with shell tracing off, enter the same direct, TLS-verified
+   connection string using the [placeholder format](../.env.staging.example). This reads
+   the value without echoing it or putting it on the command line or in shell history.
+   Keep the connection string out of files, terminal output and PR notes. From the reviewed
+   checkout, run:
+
+   ```bash
+   read -rs -p 'Neon Free direct DATABASE_URL: ' DATABASE_URL
+   printf '\n'
+   export DATABASE_URL
+   uv run --locked alembic upgrade head
+   uv run --locked alembic current
+   unset DATABASE_URL
+   ```
+
+4. Confirm `0005_replacement_links (head)`. Reconnect to the verified target with the same
+   PostgreSQL client settings and check the synthetic fee seed. Expect the three combinations
+   and amounts in the [fee table](#local-development), all in INR at version 1. If a command
+   fails or the seed differs, stop before deploying and inspect the target and migration state.
+
+   ```sh
+   psql -X -W -v ON_ERROR_STOP=1 -c "
+     SELECT event_id, ticket_category, version, amount_minor, currency
+     FROM workflow_configs
+     WHERE workspace_id = 'demo' AND workflow = 'training_registration_v1'
+     ORDER BY event_id, ticket_category, version"
+   ```
+
+### Deploy manually on Render Free
+
+After verifying Neon, configure the reviewed branch and commands from [render.yaml](../render.yaml).
+For the first deployment, use the dashboard's Web Service setup so the Free plan and env vars
+can be checked before selecting **Deploy Web Service**. For an existing service, save settings
+without deploying, then use **Manual Deploy** for the reviewed revision.
+
+Enter the direct TLS connection string as the `DATABASE_URL` secret in Render. Confirm the
+instance type is **Free**, Auto-Deploy is **Off**, `DOCFLOW_MODE=synthetic-read-only` and the health
+check path is `/readyz`. Leave `DOCFLOW_LOCAL_REVIEW_PASSWORD` absent. The build command only
+installs dependencies. The start command only launches Uvicorn. If a service setting requires
+a paid plan, stop and review the configuration.
 
 `GET /healthz` reports process liveness without database access. Render's `GET /readyz`
 checks the expected Alembic revision and active Training Demo Standard seed. It returns only
@@ -152,6 +188,24 @@ For a disposable database outage, use its maintenance database to disallow conne
 verify liveness stays 200 and readiness returns 503, and re-enable connections or restore
 into a fresh database and restart. Unset `DOCFLOW_MODE` when returning to the private app.
 
+### Hosted cold start
+
+After an idle period long enough for the Free service to spin down, send one request to the
+reviewed staging service and measure the time until the fixed walkthrough returns 200. Allow
+for the wake-up instead of repeatedly probing it.
+
+```sh
+curl --max-time 120 -fsS -o /dev/null -w 'HTTP %{http_code} in %{time_total}s\n' "${demo_base%/}/"
+curl -fsS "${demo_base%/}/healthz"
+curl -fsS "${demo_base%/}/readyz"
+```
+
+Set `demo_base` to the hosted base URL before running these checks. Confirm readiness returns
+200 after wake-up, all six examples render, and the route smoke still passes. Record timing
+and results. Check keyboard scrolling, visible focus where applicable, and heading order
+before sharing. If readiness stays unavailable after startup, check the Neon endpoint, TLS,
+migration and seed before retrying.
+
 ### Rollback or restore
 
 Record the running application revision, `alembic current`, the database identity and the
@@ -163,7 +217,7 @@ rollback is needed and use the restore procedure.
 
 For an incompatible schema or suspected corruption, suspend the staging service while
 recovering. Export a pre-release custom-format dump using a PostgreSQL client matching the
-server major version. Keep the dump in private storage. Use a fresh database for restore.
+server major version. Keep the dump in private storage. Use a fresh database in a Neon Free project for restore.
 Set `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, `PGSSLMODE=verify-full`, and a trust root
 such as `PGSSLROOTCERT=system` with a supporting client. Supply credentials through the
 client's password prompt or private password file. Verify source and target before each step:
@@ -173,7 +227,7 @@ client's password prompt or private password file. Verify source and target befo
 psql -X -v ON_ERROR_STOP=1 -Atc 'SELECT current_database(), current_user'
 (umask 077 && pg_dump --format=custom --no-owner --no-privileges -f docflow-staging.dump)
 
-# Provision a fresh managed database and set PGDATABASE and the other PG settings
+# Create a fresh Neon Free database and set PGDATABASE and the other PG settings
 # to that target before running restore.
 psql -X -v ON_ERROR_STOP=1 -Atc 'SELECT current_database(), current_user'
 pg_restore --no-owner --no-privileges --exit-on-error --single-transaction \
@@ -181,9 +235,10 @@ pg_restore --no-owner --no-privileges --exit-on-error --single-transaction \
 psql -X -v ON_ERROR_STOP=1 -Atc 'SELECT version_num FROM alembic_version'
 ```
 
-Validate the restored copy using the staging factory from a compatible read-only revision.
-Update Render's `DATABASE_URL` only after validating the target, then resume with the compatible
-revision and repeat health and route smoke. Confirm the saved synthetic result on a private
+Verify the restored schema and fee seed, then validate the restored copy using the staging
+factory from a compatible read-only revision. Update Render's `DATABASE_URL` secret only after
+validating the target. Resume with the compatible revision, deploy manually if needed, and
+repeat health and route smoke. Confirm the saved synthetic result on a private
 test copy if the backup contains submissions. Retain the previous database until recovery is
 accepted. If there is no usable backup and the environment is entirely synthetic, build a
 new dedicated empty database using the compatible revision's migrations and seed. Keep
