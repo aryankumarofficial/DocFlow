@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Synthetic receipt walkthrough | DocFlow{% endblock %}
+{% block content %}
+<h1>Synthetic receipt walkthrough</h1>
+<p>Recorded examples for Training Demo Standard, with a configured fee of INR 499.00.
+Payment settlement has not been verified.</p>
+<article>
+  <h2>Clean pass</h2>
+  <p><strong>Checks passed.</strong> The portal receipt shows INR 499.00 and reference
+  <code>V1-PORT-482</code> on page 1.</p>
+</article>
+<article>
+  <h2>Fee mismatch</h2>
+  <p><strong>Needs review.</strong> The remittance advice records INR 425.50 on page 2.
+  Page 1 shows a superseded INR 499.00 payment.</p>
+</article>
+<article>
+  <h2>Ambiguous payment</h2>
+  <p><strong>Needs review.</strong> Two entries could be current. The amount, currency and
+  reference are unknown.</p>
+</article>
+<article>
+  <h2>Reference reuse</h2>
+  <p><strong>Needs review.</strong> A new registration submitted the portal receipt with
+  reference <code>V1-PORT-482</code>. DocFlow flagged the reused reference.</p>
+</article>
+<article>
+  <h2>Retry</h2>
+  <p>Resending the original portal receipt with the same registration and upload key returned
+  the same saved result and submission ID. The first request returned HTTP 201 and the retry
+  returned HTTP 200.</p>
+</article>
+<article>
+  <h2>Reviewer replacement history</h2>
+  <ol>
+    <li>The reviewer requested a replacement for the INR 425.50 attempt.</li>
+    <li>A linked attempt used a cashier counterfoil showing INR 499.00 and trace
+    <code>008591</code> on the current stub. Automated checks passed and review was pending.</li>
+    <li>The reviewer approved the linked attempt. The original mismatch and replacement request
+    remained in history.</li>
+  </ol>
+</article>
+{% endblock %}

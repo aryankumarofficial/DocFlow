@@ -7,6 +7,7 @@ One FastAPI service uses Postgres. Routes and templates call the application use
 | Path | Responsibility |
 |---|---|
 | `src/docflow/main.py` | Application factory and server-selected demo workspace, actor, and provider namespace |
+| `src/docflow/staging.py` | Read-only staging factory with the fixed synthetic walkthrough and health routes |
 | `src/docflow/web/` | HTTP validation, local reviewer context, API responses, and Jinja pages |
 | `src/docflow/application/submissions.py` | Intake, fingerprinting, replay, and saved-read use cases |
 | `src/docflow/application/reviews.py` | Workspace-scoped inbox, saved review detail, decisions, and replacement workflow |

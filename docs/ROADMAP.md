@@ -13,6 +13,8 @@
   - [x] **M3.5** Evaluate the unchanged deterministic guard on [two new frozen layouts](M3.5-GUARD-VALIDATION.md) and rerun the original statement regression.
   - [x] **M3.6** Improve current-payment selection and [score both frozen sets](STATUS.md#frozen-regressions).
 - [ ] **M4 — placement release.** Synthetic public demo; deployment and rollback documentation; verify cold-start path, accessibility, smoke cases and isolation; short demo recording and README screenshots.
+  - [x] **M4.1** Prepare the synthetic walkthrough and staging configuration. Rehearse startup, smoke and restore on disposable Postgres. See [local verification](STATUS.md#m41-local-verification).
+  - [ ] Verify hosted startup, demo accessibility and isolation, and capture release materials.
 - [ ] **Later, only on demand.** Policy citations through RAG, one authenticated website integration, then a second document workflow to validate reusable configuration.
 
 A milestone closes only when acceptance is verified or a nonessential item is explicitly deferred. Link evidence in STATUS, update this checklist in the same PR, and name the next task.

@@ -23,3 +23,10 @@ Reviewer controls are limited to direct local synthetic use.
 After a reviewer saves Request replacement, the original attempt shows an Upload replacement form for that revision. The form takes one PDF and shows an inline error on validation failure. If the response is lost, submitting the same PDF from the open form reuses its upload key. Refreshing after a successful upload shows the replacement link.
 
 A successful upload opens the new attempt in the reviewer desk with its own findings, evidence, and Pending decision state. Linked attempts lets the reviewer return to the original and follow a replacement by request revision. The original detail still shows the saved result and decision history. A fulfilled request hides its upload form. A later request decision on the same attempt can open a new upload slot.
+
+## M4.1 read-only walkthrough
+
+The staging root shows six recorded synthetic scenarios and uses “Checks passed” for a
+successful document check. The page uses native headings and an ordered sequence for reviewer
+history. Live uploads and reviewer controls remain in the direct loopback walkthrough.
+See the [demo steps](PLACEMENT-DEMO.md).
