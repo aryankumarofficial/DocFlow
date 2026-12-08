@@ -33,6 +33,8 @@ DEMO_PROVIDER_NAMESPACE = "training-demo"
 def create_app(
     database_url: URL | None = None, *, fallback_provider: ExtractionProvider | None = None
 ) -> FastAPI:
+    if "DOCFLOW_MODE" in os.environ:
+        raise RuntimeError("Use docflow.staging:create_app when DOCFLOW_MODE is set.")
     # The PDF parser can include document-sourced text in diagnostics.
     parser_logger = logging.getLogger("pypdf")
     parser_logger.propagate = False

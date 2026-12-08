@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: docflow-v1-staging
+    runtime: python
+    plan: starter
+    autoDeployTrigger: "off"
+    buildCommand: pip install uv==0.13.9 && uv sync --locked --no-dev
+    preDeployCommand: uv run --locked --no-dev alembic upgrade head
+    startCommand: uv run --locked --no-dev uvicorn --factory docflow.staging:create_app --host 0.0.0.0 --port "$PORT"
+    healthCheckPath: /readyz
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.14"
+      - key: DOCFLOW_MODE
+        value: synthetic-read-only
+      - key: DATABASE_URL
+        sync: false

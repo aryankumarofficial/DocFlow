@@ -79,8 +79,118 @@ uv run --locked pytest
 
 Set `CHROMIUM_EXECUTABLE` to use a compatible existing Chromium. Keep `TEST_DATABASE_URL` set to run the Postgres and browser tests. With no test DSN those tests are explicitly skipped. Stop the disposable database with `docker stop docflow-m1-postgres` after finishing. Docker removes the container and its local data.
 
-## Deploy (M4)
-Target one Render web service and managed Postgres such as Neon. Use runtime env vars for database and optional model; require startup config validation and a private/synthetic mode toggle. Set a liveness check with no dependency calls and a readiness check with a bounded DB check and no credentials in output. Run migrations deliberately once before switching traffic, record deployed revision, and verify upload/result flow with synthetic fixtures. Check cold start, free-tier behavior, and reviewer isolation before sharing. Render local disk is not persistent; use Postgres for results and private object storage only if needed.
+## Render and managed Postgres
 
-## Troubleshooting and rollback
-Capture request ID and category, not raw evidence. If startup fails, check env, migration history, and readiness before retrying. If extraction fails, reach the known synthetic fixture and compare adapter/version; degrade to manual review. Revert application revision only when schema is compatible. Let unsafe schema rollback use a reviewed forward migration or tested restore plan. Document release-specific checks in the PR/release note.
+The [Blueprint](../render.yaml) uses a single Render web service with manual deploys and a
+pre-deploy command. The Starter plan is selected for pre-deploy command support. Use a
+dedicated Neon staging database with a direct endpoint and a dedicated role that owns the
+staging schema. [The setting template](../.env.staging.example) specifies the psycopg driver,
+TLS verification, and placeholders. Store the real DSN in Render's secret setting.
+
+`docflow.staging:create_app` binds to the Render port and requires
+`DOCFLOW_MODE=synthetic-read-only`. Leave `DOCFLOW_LOCAL_REVIEW_PASSWORD` absent. Only the
+synthetic walkthrough at `/` and the two health endpoints are served. Keep private
+[uploads and reviewer walkthrough](PLACEMENT-DEMO.md#private-walkthrough) on direct loopback
+with a separate disposable database. Never route or tunnel the loopback desk through an
+HTTP proxy.
+
+### Startup, migration and seed
+
+Confirm the intended database and role before any migration. On an existing staging database,
+take a backup first using the procedure below. Render runs these commands from the repository
+root in this order:
+
+```sh
+pip install uv==0.13.9
+uv sync --locked --no-dev
+uv run --locked --no-dev alembic upgrade head
+uv run --locked --no-dev uvicorn --factory docflow.staging:create_app --host 0.0.0.0 --port "$PORT"
+```
+
+`0002_seed_training_fees` seeds the demo workspace and the three fee configurations listed
+above. A fresh database uses `upgrade head` for both migration and seed. Run migrations once
+per release through the Blueprint pre-deploy command. Use `uv run --locked --no-dev alembic current`
+to confirm `0005_replacement_links (head)`. Leave the staging access path on the previous revision
+if migration fails. Inspect the database revision and logs before retrying.
+
+`GET /healthz` reports process liveness without database access. Render's `GET /readyz`
+checks the expected Alembic revision and active Training Demo Standard seed. It returns only
+`{"status":"ready"}` (200) or `{"status":"unavailable"}` (503). Requests have an application
+deadline and Postgres connection and statement timeouts. The walkthrough is fixed synthetic
+content and can still render during an outage.
+
+### Local staging smoke
+
+With the disposable Docker Postgres from [local development](#local-development), run the
+same startup on loopback using its development DSN and a distinct port.
+
+```sh
+export DOCFLOW_MODE=synthetic-read-only
+unset DOCFLOW_LOCAL_REVIEW_PASSWORD
+uv sync --locked
+uv run --locked alembic upgrade head
+uv run --locked uvicorn --factory docflow.staging:create_app --host 127.0.0.1 --port 13000
+```
+
+In a second shell, check the response bodies and status codes:
+
+```sh
+demo_base=http://127.0.0.1:13000
+curl -fsS "$demo_base/healthz"
+curl -fsS "$demo_base/readyz"
+curl -fsS "$demo_base/" | grep -F 'Checks passed'
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST "$demo_base/"  # 405
+for path in /review /v1/submissions /v1/submissions/synthetic/review /v1/submissions/synthetic/replacements; do
+  curl -sS -o /dev/null -w '%{http_code}\n' "$demo_base$path"           # 404
+  curl -sS -o /dev/null -w '%{http_code}\n' -X POST "$demo_base$path"   # 404
+done
+```
+
+To rehearse a missing schema, start the staging process against a fresh disposable database
+before migrating. Expect liveness 200 and readiness 503, then readiness 200 after migration.
+For a disposable database outage, use its maintenance database to disallow connections,
+verify liveness stays 200 and readiness returns 503, and re-enable connections or restore
+into a fresh database and restart. Unset `DOCFLOW_MODE` when returning to the private app.
+
+### Rollback or restore
+
+Record the running application revision, `alembic current`, the database identity and the
+backup location before a release. If a bad release leaves a compatible schema, use Render
+rollback to the last known good **read-only staging** deploy. Confirm compatibility with that
+revision's expected schema and run the health and route smoke again. The PR #11 base predates
+the read-only staging entry point. On the first staging release, suspend the service if
+rollback is needed and use the restore procedure.
+
+For an incompatible schema or suspected corruption, suspend the staging service while
+recovering. Export a pre-release custom-format dump using a PostgreSQL client matching the
+server major version. Keep the dump in private storage. Use a fresh database for restore.
+Set `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, `PGSSLMODE=verify-full`, and a trust root
+such as `PGSSLROOTCERT=system` with a supporting client. Supply credentials through the
+client's password prompt or private password file. Verify source and target before each step:
+
+```sh
+# PGDATABASE points at the existing dedicated staging database.
+psql -X -v ON_ERROR_STOP=1 -Atc 'SELECT current_database(), current_user'
+(umask 077 && pg_dump --format=custom --no-owner --no-privileges -f docflow-staging.dump)
+
+# Provision a fresh managed database and set PGDATABASE and the other PG settings
+# to that target before running restore.
+psql -X -v ON_ERROR_STOP=1 -Atc 'SELECT current_database(), current_user'
+pg_restore --no-owner --no-privileges --exit-on-error --single-transaction \
+  --dbname="$PGDATABASE" docflow-staging.dump
+psql -X -v ON_ERROR_STOP=1 -Atc 'SELECT version_num FROM alembic_version'
+```
+
+Validate the restored copy using the staging factory from a compatible read-only revision.
+Update Render's `DATABASE_URL` only after validating the target, then resume with the compatible
+revision and repeat health and route smoke. Confirm the saved synthetic result on a private
+test copy if the backup contains submissions. Retain the previous database until recovery is
+accepted. If there is no usable backup and the environment is entirely synthetic, build a
+new dedicated empty database using the compatible revision's migrations and seed. Keep
+in-place destructive downgrades out of the staging recovery path.
+
+### Troubleshooting
+
+Check env settings, the migration revision, and readiness before retrying startup. Capture
+a request ID and category in incident notes. Keep DSNs and raw evidence out of logs and notes.
+For local extraction issues, compare the deterministic version and known synthetic fixture.
