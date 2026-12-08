@@ -1,0 +1,204 @@
+{
+  "fee": {
+    "workflow": "training_registration_v1",
+    "version": 1,
+    "amount_minor": 49900,
+    "currency": "INR"
+  },
+  "cases": [
+    {
+      "id": "portal-v1-clean",
+      "layout": "portal-receipt",
+      "filename": "portal-v1-clean.pdf",
+      "pdf_sha256": "afcc75c8ae33b8bce5544da51c5b4dabbe1157a5c7bd6cc9b228d897c4d06520",
+      "fields": {
+        "amount_minor": 49900,
+        "currency": "INR",
+        "reference": "V1-PORT-482",
+        "paid_on": null
+      },
+      "evidence": {
+        "amount_minor": [
+          {
+            "page": 1,
+            "snippet": "Amount paid: INR 499.00"
+          }
+        ],
+        "currency": [
+          {
+            "page": 1,
+            "snippet": "Amount paid: INR 499.00"
+          }
+        ],
+        "reference": [
+          {
+            "page": 1,
+            "snippet": "Payment reference: V1-PORT-482"
+          }
+        ]
+      },
+      "outcome": "checks_passed",
+      "findings": []
+    },
+    {
+      "id": "counterfoil-v1-currency",
+      "layout": "cashier-counterfoil",
+      "filename": "counterfoil-v1-currency.pdf",
+      "pdf_sha256": "11736441d444a4a1bda44de455a54457eb98b38eefb1adec217323817286eb1d",
+      "fields": {
+        "amount_minor": 49900,
+        "currency": "USD",
+        "reference": "V1-FX-587",
+        "paid_on": null
+      },
+      "evidence": {
+        "amount_minor": [
+          {
+            "page": 1,
+            "snippet": "Amount paid: 499.00"
+          }
+        ],
+        "currency": [
+          {
+            "page": 1,
+            "snippet": "Currency: USD"
+          }
+        ],
+        "reference": [
+          {
+            "page": 1,
+            "snippet": "Payment reference: V1-FX-587"
+          }
+        ]
+      },
+      "outcome": "needs_review",
+      "findings": [
+        "currency_mismatch/currency"
+      ]
+    },
+    {
+      "id": "counterfoil-v1-current-with-history",
+      "layout": "cashier-counterfoil",
+      "filename": "counterfoil-v1-current-with-history.pdf",
+      "pdf_sha256": "a2b17e444a6f00533a10f97ab98a21b8ee4d908a5f361272073eb83cae99aced",
+      "fields": {
+        "amount_minor": 49900,
+        "currency": "INR",
+        "reference": "008591",
+        "paid_on": null
+      },
+      "evidence": {
+        "amount_minor": [
+          {
+            "page": 1,
+            "snippet": "Funds received [INR 499.00]"
+          }
+        ],
+        "currency": [
+          {
+            "page": 1,
+            "snippet": "Funds received [INR 499.00]"
+          }
+        ],
+        "reference": [
+          {
+            "page": 1,
+            "snippet": "Trace number [008591]"
+          }
+        ]
+      },
+      "outcome": "checks_passed",
+      "findings": []
+    },
+    {
+      "id": "advice-v1-current-with-history",
+      "layout": "remittance-advice",
+      "filename": "advice-v1-current-with-history.pdf",
+      "pdf_sha256": "998ca62220c065b5faeb350116b2a259bbd196511068113aeecdfcd57cb657f2",
+      "fields": {
+        "amount_minor": 49900,
+        "currency": "INR",
+        "reference": "V1-REM-083C",
+        "paid_on": null
+      },
+      "evidence": {
+        "amount_minor": [
+          {
+            "page": 2,
+            "snippet": "Applied funds [INR 499.00]"
+          }
+        ],
+        "currency": [
+          {
+            "page": 2,
+            "snippet": "Applied funds [INR 499.00]"
+          }
+        ],
+        "reference": [
+          {
+            "page": 2,
+            "snippet": "Settlement trace [V1-REM-083C]"
+          }
+        ]
+      },
+      "outcome": "checks_passed",
+      "findings": []
+    },
+    {
+      "id": "advice-v1-short-with-superseded-copy",
+      "layout": "remittance-advice",
+      "filename": "advice-v1-short-with-superseded-copy.pdf",
+      "pdf_sha256": "aec50e0ec7362164ebefdaa17783d20e1d68782277f4ebc5a7bfa0257b9e5101",
+      "fields": {
+        "amount_minor": 42550,
+        "currency": "INR",
+        "reference": "V1-REM-086D",
+        "paid_on": null
+      },
+      "evidence": {
+        "amount_minor": [
+          {
+            "page": 2,
+            "snippet": "Applied funds [INR 425.50]"
+          }
+        ],
+        "currency": [
+          {
+            "page": 2,
+            "snippet": "Applied funds [INR 425.50]"
+          }
+        ],
+        "reference": [
+          {
+            "page": 2,
+            "snippet": "Settlement trace [V1-REM-086D]"
+          }
+        ]
+      },
+      "outcome": "needs_review",
+      "findings": [
+        "amount_mismatch/amount_minor"
+      ]
+    },
+    {
+      "id": "advice-v1-two-candidates",
+      "layout": "remittance-advice",
+      "filename": "advice-v1-two-candidates.pdf",
+      "pdf_sha256": "6bf694ecf881267a10557338766c0fc1ba8752e3018d0ece1402475587606f1a",
+      "fields": {
+        "amount_minor": null,
+        "currency": null,
+        "reference": null,
+        "paid_on": null
+      },
+      "evidence": {},
+      "outcome": "needs_review",
+      "findings": [
+        "missing_field/amount_minor",
+        "missing_field/currency",
+        "missing_field/reference",
+        "ambiguous_payment_context"
+      ]
+    }
+  ]
+}

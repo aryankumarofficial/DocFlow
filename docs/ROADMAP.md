@@ -5,7 +5,7 @@
   - [x] **M2.1** Local workspace-scoped inbox and saved evidence detail, audited decisions, access and concurrency checks, and an upload-to-decision browser test. See [verification](STATUS.md).
   - [x] **M2.2** Cross-registration reference reuse within a workspace and provider namespace, verified with a Postgres race and reviewer-desk browser test.
   - [x] **M2.3** Local replacement uploads create linked pending attempts with the original fee snapshot. Verified with Postgres access, audit, replay, and concurrency checks and a browser test from request through replacement review.
-- [ ] **M3 — evidence-backed AI evaluation.** Optional hosted extraction fallback, bounded inputs and provider failures, evaluation report comparing baseline and fallback on held-out layouts. Enable fallback for the demo only if evidence supports it.
+- [x] **M3 — deterministic V1 demo.** The [release check](STATUS.md#fresh-synthetic-release-set) validates the tested text-layer portal, cashier counterfoil and remittance-advice forms. Billing statements, scanned PDFs and arbitrary layouts are outside scope. Fallback stays disabled. Hosted fallback and live-provider evaluation are explicitly deferred.
   - [x] **M3.1** Frozen synthetic receipt dataset split by layout family and an unchanged deterministic extraction [baseline](M3.1-BASELINE.md).
   - [x] **M3.2** Off-by-default extraction fallback with a fake provider, evidence checks, and deterministic review routing for conflicts, historical context, and adapter failures. See [fallback contract](AI-EVALUATION.md#m32-optional-extraction-fallback).
   - [x] **M3.3** Frozen held-out [mock comparison](M3.3-COMPARISON.md) with guard and provider effects measured separately. Both baseline false passes persist.
