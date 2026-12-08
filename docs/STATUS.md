@@ -84,7 +84,7 @@ GitGuardian incident `42886412` flagged a literal confined to the new staging te
 the reviewed repository history. The revised tests generate a password per test.
 The scanning configuration is unchanged.
 
-**Next step:** Review the M4.1 draft PR. M4 remains open.
+**Next step:** Review PR #12. M4 remains open.
 
 ## M3 completion · Deterministic DocFlow V1 demo
 
